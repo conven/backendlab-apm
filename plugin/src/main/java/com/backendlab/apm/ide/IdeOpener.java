@@ -48,6 +48,11 @@ final class IdeOpener implements Opener {
     }
 
     @Override
+    public String language() {
+        return ApmBundle.language();
+    }
+
+    @Override
     public boolean openMethod(String type, String method) {
         Target t = find(p -> findMethod(p, type, method));
         if (t == null) return false;

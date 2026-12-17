@@ -11,6 +11,11 @@ public interface Opener {
      *  @param method 메서드 이름 */
     boolean openMethod(String type, String method);
 
+    /** 화면 기본 언어 (en, ko). IDE 언어를 따른다. */
+    default String language() {
+        return "en";
+    }
+
     Opener NONE = new Opener() {
         @Override
         public boolean openMapper(String id, String resource) {

@@ -236,3 +236,4 @@ body.min-list .split-v, body.min-detail .split-v { display: none; }
 body.min-chart:has(#panel[hidden]) .chart-wrap { display: block; }
 body.min-chart:has(#panel[hidden]) .chart-card .hint { display: block; }
 body.min-chart:has(#panel[hidden]) .chart-card { flex: 1; min-height: 140px; }
+select.lang { min-width: 0; }

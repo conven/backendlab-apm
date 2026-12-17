@@ -44,6 +44,10 @@
   <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
   <div class="spacer"></div>
   <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
+  <select id="lang" class="lang" title="Language">
+    <option value="en">English</option>
+    <option value="ko">한국어</option>
+  </select>
   <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
 </header>
 
@@ -94,6 +98,7 @@
   </section>
 </main>
 <div id="toast" class="toast" hidden></div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

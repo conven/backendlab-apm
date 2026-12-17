@@ -1,30 +1,51 @@
 <idea-plugin>
     <id>com.backendlab.apm</id>
     <name>BackendLab APM</name>
-    <vendor>BackendLab</vendor>
+    <vendor url="https://backend-lab.com">BackendLab</vendor>
 
     <description><![CDATA[
-    Local APM for development. Run Tomcat (Smart Tomcat) or Spring Boot from IntelliJ IDEA and
-    open <a href="http://localhost:7070">http://localhost:7070</a> to see a live response time distribution chart.
-    Data stays on your machine (<code>~/.backendlab-apm</code>) and is never sent anywhere.
+    <p>A local APM for development. Run Tomcat (Smart Tomcat) or Spring Boot from IntelliJ IDEA as usual,
+    then open the dashboard from <b>Tools &gt; Open BackendLab APM</b>. No VM options, no server to install.</p>
+    <ul>
+      <li><b>Response time distribution chart</b>: every request is a dot, errors are red, batch runs are squares.
+          Drag over the chart to list the requests in that area.</li>
+      <li><b>Request detail</b>: SQL with bind values and MyBatis mapper IDs, logs of the request thread,
+          errors with stack traces, and the method flow (Controller &rarr; Service &rarr; Repository) with slow spots highlighted.</li>
+      <li><b>N+1 detection</b>: the same SQL run 5 times or more is flagged.</li>
+      <li><b>Before and after</b>: compare a request with the previous one, with the last one before a restart,
+          or with a pinned request. Medians per server run, SQL and method differences side by side.</li>
+      <li><b>Jump to code</b>: click a mapper ID to open the MyBatis XML statement, or a method in the flow to open it.</li>
+      <li><b>History</b>: requests are kept for 7 days (pinned ones longer), also after the server stops.</li>
+      <li>Batch jobs: <code>@Scheduled</code>, Quartz and Spring Batch.</li>
+      <li>Works with the free IntelliJ IDEA Community edition and external Tomcat. Java 8 and later applications.</li>
+    </ul>
+    <p>Everything stays on your machine (<code>~/.backendlab-apm</code>). The dashboard listens on 127.0.0.1 only
+    and nothing is sent anywhere. Settings: <b>Settings &gt; Tools &gt; BackendLab APM</b>. English and Korean.</p>
+    <p>For development only. Do not attach it to production servers.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.java</depends>
 
+    <resource-bundle>messages.ApmBundle</resource-bundle>
+
     <extensions defaultExtensionNs="com.intellij">
         <java.programPatcher implementation="com.backendlab.apm.ide.ApmProgramPatcher"/>
         <notificationGroup id="BackendLab APM" displayType="BALLOON"/>
+        <applicationConfigurable parentId="tools" instance="com.backendlab.apm.ide.ApmConfigurable"
+                                 id="com.backendlab.apm.settings" key="settings.title" bundle="messages.ApmBundle"/>
     </extensions>
+
+    <projectListeners>
+        <listener class="com.backendlab.apm.ide.GradleRunNotice" topic="com.intellij.execution.ExecutionListener"/>
+    </projectListeners>
 
     <applicationListeners>
         <listener class="com.backendlab.apm.ide.ApmStartupListener" topic="com.intellij.ide.AppLifecycleListener"/>
     </applicationListeners>
 
     <actions>
-        <action id="BackendLabApm.Open" class="com.backendlab.apm.ide.OpenApmAction"
-                text="Open BackendLab APM" description="Open the BackendLab APM dashboard in the browser"
-                icon="/icons/apm.svg">
+        <action id="BackendLabApm.Open" class="com.backendlab.apm.ide.OpenApmAction" icon="/icons/apm.svg">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>

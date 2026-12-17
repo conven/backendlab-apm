@@ -12,6 +12,30 @@
   // 정적 파일 확장자. .html/.do 등은 컨트롤러가 처리하는 경우가 많아 넣지 않는다
   const STATIC_RE = /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot)$/i;
 
+  // 언어: 사용자가 고른 값, 없으면 IDE 언어(/api/config). 한국어 문구는 i18n.js
+  let lang = localStorage.getItem('apm.lang') || 'en';
+  const i18n = (en, vars) => {
+    let out = (lang === 'ko' && window.APM_KO && window.APM_KO[en]) || en;
+    if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+    return out;
+  };
+  /** index.html 의 고정 문구(글자, title, placeholder)를 바꾼다 */
+  function translateDom() {
+    if (lang !== 'ko') return;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n.nodeValue.trim();
+      if (t && window.APM_KO[t]) n.nodeValue = n.nodeValue.replace(t, window.APM_KO[t]);
+    }
+    document.querySelectorAll('[title],[placeholder]').forEach((e) => {
+      ['title', 'placeholder'].forEach((a) => {
+        const v = e.getAttribute(a);
+        if (v && window.APM_KO[v]) e.setAttribute(a, window.APM_KO[v]);
+      });
+    });
+    document.documentElement.lang = 'ko';
+  }
+
   const $ = (id) => document.getElementById(id);
   const canvas = $('chart'), ctx = canvas.getContext('2d'), tip = $('tip');
   const state = {
@@ -62,11 +86,11 @@
       const prev = sel.value || localStorage.getItem('apm.was');
       sel.textContent = '';
       const running = list.filter((w) => w.running).length;
-      const all = el('option', null, 'All WAS (' + running + ' running)');
+      const all = el('option', null, i18n('All WAS ({n} running)', { n: running }));
       all.value = ALL;
       sel.appendChild(all);
       for (const w of list) {
-        const o = el('option', null, (w.running ? '● ' : '○ ') + w.name + (w.running ? '' : ' (stopped)'));
+        const o = el('option', null, (w.running ? '● ' : '○ ') + w.name + (w.running ? '' : ' ' + i18n('(stopped)')));
         o.value = w.id;
         sel.appendChild(o);
       }
@@ -88,7 +112,7 @@
       const i = el('i');
       i.style.background = state.colors[w.id];
       s.appendChild(i);
-      s.appendChild(document.createTextNode(w.name + (w.running ? '' : ' (stopped)')));
+      s.appendChild(document.createTextNode(w.name + (w.running ? '' : ' ' + i18n('(stopped)'))));
       box.appendChild(s);
     }
   }
@@ -133,18 +157,18 @@
       to = new Date(y, m - 1, d + 1).getTime() - 1;
     }
     state.range = { from, to };
-    setConn(false, 'Loading…');
+    setConn(false, i18n('Loading…'));
     const was = state.was;
     let data;
     try {
       const res = await fetch('/api/history?was=' + encodeURIComponent(was) + '&from=' + from + '&to=' + to, { cache: 'no-store' });
       data = await res.json();
-    } catch (e) { setConn(false, 'Load failed'); return; }
+    } catch (e) { setConn(false, i18n('Load failed')); return; }
     if (state.was !== was || !state.range || state.range.from !== from) return; // 그새 바꿨다
     state.points = data.items.sort((a, b) => a.ts - b.ts);
     state.ids = new Set(state.points.map(keyOf));
     state.starts = data.starts;
-    setConn(false, (data.truncated ? 'First ' + data.items.length.toLocaleString() + ' requests · ' : '') + 'History');
+    setConn(false, (data.truncated ? i18n('First {n} requests', { n: data.items.length.toLocaleString() }) + ' · ' : '') + i18n('History'));
     state.drawSig = '';
     updateStats();
   }
@@ -180,7 +204,7 @@
 
   function setConn(on, text) {
     $('conn').className = 'conn ' + (on ? 'on' : 'off');
-    $('connText').textContent = text || (on ? 'Live' : 'Disconnected');
+    $('connText').textContent = text || i18n(on ? 'Live' : 'Disconnected');
   }
 
   // ---------------------------------------------------------------- 필터
@@ -211,11 +235,11 @@
     }
     const btn = $('liveBtn');
     if (!isLive()) {
-      btn.textContent = 'Back to live';
+      btn.textContent = i18n('Back to live');
       btn.hidden = false;
     } else if (state.paused) {
       const n = state.points.filter((r) => r.ts > state.paused.at && passes(r)).length;
-      btn.textContent = (n ? n.toLocaleString() + ' new requests · ' : 'Paused · ') + 'Back to live';
+      btn.textContent = (n ? i18n('{n} new requests', { n: n.toLocaleString() }) : i18n('Paused')) + ' · ' + i18n('Back to live');
       btn.hidden = false;
     } else {
       btn.hidden = true;
@@ -330,11 +354,15 @@
     ctx.save();
     ctx.strokeStyle = '#22a559'; ctx.fillStyle = '#15803d'; ctx.setLineDash([3, 3]);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    for (const st of state.starts) {
+    let labelEnd = -Infinity; // 재시작이 몰려 있으면 글자가 겹치지 않게 선만 긋는다
+    for (const st of [...state.starts].sort((p, q) => p.ts - q.ts)) {
       if (st.ts < from || st.ts > to || (state.was !== ALL && st.w !== state.was)) continue;
       const x = Math.round(X(st.ts)) + 0.5;
       ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
-      ctx.fillText('restart' + (state.was === ALL ? ' · ' + wasName(st.w) : ''), x + 3, pad.t + 2);
+      const label = i18n('restart') + (state.was === ALL ? ' · ' + wasName(st.w) : '');
+      if (x < labelEnd) continue;
+      labelEnd = x + ctx.measureText(label).width + 10;
+      ctx.fillText(label, x + 3, pad.t + 2);
     }
     ctx.restore();
     ctx.strokeStyle = '#c9ced6';
@@ -465,8 +493,8 @@
     const line = (text, cls) => tip.appendChild(el('div', cls, text));
     if (state.was === ALL) line(wasName(best.w), 'w');
     line((isBatch(best) ? '' : best.m + ' ') + best.u + (best.q ? '?' + best.q : ''));
-    line(fmtMs(best.ms) + (isBatch(best) ? ' · batch' : ' · ' + best.s) + ' · ' + fmtTime(best.ts, true));
-    if (best.sc) line('SQL ' + best.sc + ' (' + fmtMs(best.st) + ')' + (best.n1 ? ' · N+1 suspected' : ''));
+    line(fmtMs(best.ms) + (isBatch(best) ? ' · ' + i18n('batch') : ' · ' + best.s) + ' · ' + fmtTime(best.ts, true));
+    if (best.sc) line('SQL ' + best.sc + ' (' + fmtMs(best.st) + ')' + (best.n1 ? ' · ' + i18n('N+1 suspected') : ''));
     if (best.x) line(best.x, 'e');
     tip.hidden = false;
     const tx = Math.min(mx + 14, rect.width - tip.offsetWidth - 4);
@@ -484,13 +512,13 @@
     $('listPane').hidden = false;
     const errs = rows.filter((r) => r.e).length;
     const pinMode = state.listMode === 'pinned';
-    $('listTitle').textContent = rows.length.toLocaleString() + (pinMode ? ' pinned requests' : ' requests selected')
-      + (errs ? ' · ' + errs + ' errors' : '') + (rows.length > MAX_LIST ? ' (showing ' + MAX_LIST + ')' : '');
+    $('listTitle').textContent = i18n(pinMode ? '{n} pinned requests' : '{n} requests selected', { n: rows.length.toLocaleString() })
+      + (errs ? ' · ' + i18n('{n} errors', { n: errs }) : '') + (rows.length > MAX_LIST ? ' ' + i18n('(showing {n})', { n: MAX_LIST }) : '');
     const table = $('list');
     table.textContent = '';
     const head = el('tr');
     const showWas = state.was === ALL || pinMode;
-    const cols = ['Time'].concat(showWas ? ['WAS'] : [], ['Request', 'Status', 'Duration', 'SQL', 'Logs', '']);
+    const cols = ['Time'].concat(showWas ? ['WAS'] : [], ['Request', 'Status', 'Duration', 'SQL', 'Logs', '']).map((c) => i18n(c));
     cols.forEach((c) => head.appendChild(el('th', null, c)));
     table.appendChild(el('thead')).appendChild(head);
     const body = table.appendChild(el('tbody'));
@@ -509,13 +537,13 @@
       const url = el('td', 'url', (isBatch(r) ? '' : r.m + ' ') + r.u + (r.q ? '?' + r.q : ''));
       url.title = url.textContent;
       tr.appendChild(url);
-      tr.appendChild(el('td', 'st', isBatch(r) ? 'batch' : String(r.s)));
+      tr.appendChild(el('td', 'st', isBatch(r) ? i18n('batch') : String(r.s)));
       tr.appendChild(el('td', 'num', fmtMs(r.ms)));
       tr.appendChild(el('td', 'num', r.sc ? r.sc + ' · ' + fmtMs(r.st) : ''));
       tr.appendChild(el('td', 'num', r.lc ? String(r.lc) : ''));
       const flags = el('td');
       if (r.n1) flags.appendChild(el('span', 'badge warn', 'N+1'));
-      if (r.e) flags.appendChild(el('span', 'badge err', 'Error'));
+      if (r.e) flags.appendChild(el('span', 'badge err', i18n('Error')));
       tr.appendChild(flags);
       tr.addEventListener('click', () => {
         body.querySelectorAll('tr.active').forEach((x) => x.classList.remove('active'));
@@ -526,9 +554,9 @@
     }
     if (!rows.length) {
       $('detail').textContent = '';
-      $('detail').appendChild(el('div', 'muted pad', pinMode
+      $('detail').appendChild(el('div', 'muted pad', i18n(pinMode
         ? 'No pinned requests. Open a request and press "Pin" to keep it for comparison.'
-        : 'No requests in the selected area.'));
+        : 'No requests in the selected area.')));
     } else if (!state.detailKey) {
       openDetail(rows[0]);
       const first = body.querySelector('tr');
@@ -543,7 +571,7 @@
     if (!state.sel && state.listMode !== 'pinned') $('listPane').hidden = true;
     const box = $('detail');
     box.textContent = '';
-    box.appendChild(el('div', 'muted pad', 'Loading…'));
+    box.appendChild(el('div', 'muted pad', i18n('Loading…')));
     let full = null;
     try {
       const res = await fetch('/api/request?was=' + encodeURIComponent(r.w) + '&id=' + encodeURIComponent(r.id) + '&ts=' + r.ts, { cache: 'no-store' });
@@ -562,20 +590,20 @@
 
     const head = box.appendChild(el('div', 'd-head'));
     const title = head.appendChild(el('div', 'd-title', (isBatch(r) ? '' : r.m + ' ') + r.u + (r.q ? '?' + r.q : '')));
-    if (isBatch(r)) title.appendChild(el('span', 'badge batch', 'Batch'));
-    if (r.e) title.appendChild(el('span', 'badge err', d.err && d.err.handled ? 'Handled error' : 'Error'));
-    if (r.n1) title.appendChild(el('span', 'badge warn', 'N+1 suspected'));
+    if (isBatch(r)) title.appendChild(el('span', 'badge batch', i18n('Batch')));
+    if (r.e) title.appendChild(el('span', 'badge err', i18n(d.err && d.err.handled ? 'Handled error' : 'Error')));
+    if (r.n1) title.appendChild(el('span', 'badge warn', i18n('N+1 suspected')));
     const meta = head.appendChild(el('div', 'd-meta'));
     const add = (t) => meta.appendChild(el('span', null, t));
     add(fmtMs(r.ms));
-    if (!isBatch(r)) add('Status ' + r.s);
+    if (!isBatch(r)) add(i18n('Status') + ' ' + r.s);
     add(new Date(r.ts).toLocaleString());
     if (state.was === ALL) add(wasName(r.w));
-    if (r.th) add('Thread ' + r.th);
-    if (r.async) add('Async (partial)');
+    if (r.th) add(i18n('Thread') + ' ' + r.th);
+    if (r.async) add(i18n('Async (partial)'));
     if (full.d) renderActions(head, r);
     if (!full.d) {
-      box.appendChild(el('div', 'muted pad', 'Detail is not available for this request.'));
+      box.appendChild(el('div', 'muted pad', i18n('Detail is not available for this request.')));
       return;
     }
 
@@ -583,10 +611,10 @@
     const body = box.appendChild(el('div', 'tab-body'));
     const flow = d.flow || [];
     const defs = [
-      ['flow', 'Flow (' + (flow.length + (d.flowDrop || 0)) + ')', () => renderFlow(body, flow, sqls, logs, d, r)],
+      ['flow', i18n('Flow') + ' (' + (flow.length + (d.flowDrop || 0)) + ')', () => renderFlow(body, flow, sqls, logs, d, r)],
       ['sql', 'SQL (' + (r.sc || 0) + ')', () => renderSql(body, sqls, d, r)],
-      ['log', 'Logs (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
-      ['err', 'Error', () => renderError(body, d.err)],
+      ['log', i18n('Logs') + ' (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
+      ['err', i18n('Error'), () => renderError(body, d.err)],
     ];
     const pick = flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
     const buttons = {};
@@ -613,7 +641,7 @@
       const list = await (await fetch('/api/pinned?was=*', { cache: 'no-store' })).json();
       state.pins = new Map(list.map((r) => [keyOf(r), r]));
     } catch (e) { /* 다음에 다시 */ }
-    $('pinnedBtn').textContent = 'Pinned (' + state.pins.size + ')';
+    $('pinnedBtn').textContent = i18n('Pinned') + ' (' + state.pins.size + ')';
   }
 
   function post(path, params) {
@@ -634,10 +662,10 @@
   async function openInIde(params, what) {
     try {
       const res = await post('/api/open', params);
-      if (res.ok) toast('Opened in IntelliJ: ' + what);
-      else if (res.status === 404) toast('Not found in open IntelliJ projects: ' + what);
-      else toast('Could not open: ' + what);
-    } catch (e) { toast('BackendLab APM server is not reachable.'); }
+      if (res.ok) toast(i18n('Opened in IntelliJ') + ': ' + what);
+      else if (res.status === 404) toast(i18n('Not found in open IntelliJ projects') + ': ' + what);
+      else toast(i18n('Could not open') + ': ' + what);
+    } catch (e) { toast(i18n('BackendLab APM server is not reachable.')); }
   }
   const openMapper = (mid, res) => openInIde({ kind: 'mapper', id: mid, res: res || '' }, mid);
   const openMethod = (c, m) => openInIde({ kind: 'method', c, m }, c.split('.').pop() + '.' + m);
@@ -654,31 +682,31 @@
   function renderActions(head, r) {
     const bar = head.appendChild(el('div', 'd-actions'));
     const pinned = state.pins.has(keyOf(r));
-    const pin = bar.appendChild(el('button', 'btn' + (pinned ? ' on' : ''), pinned ? '📌 Pinned' : '📌 Pin'));
-    pin.title = 'Pinned requests are kept after the retention period, for before/after comparison';
+    const pin = bar.appendChild(el('button', 'btn' + (pinned ? ' on' : ''), '📌 ' + i18n(pinned ? 'Pinned' : 'Pin')));
+    pin.title = i18n('Pinned requests are kept after the retention period, for before/after comparison');
     pin.addEventListener('click', async () => {
       const on = !state.pins.has(keyOf(r));
       const res = await post(on ? '/api/pin' : '/api/unpin', { was: r.w, id: r.id, ts: r.ts }).catch(() => null);
-      if (!res || !res.ok) { toast('Could not ' + (on ? 'pin' : 'unpin') + ' this request.'); return; }
+      if (!res || !res.ok) { toast(i18n(on ? 'Could not pin this request.' : 'Could not unpin this request.')); return; }
       await loadPins();
       pin.className = 'btn' + (on ? ' on' : '');
-      pin.textContent = on ? '📌 Pinned' : '📌 Pin';
+      pin.textContent = '📌 ' + i18n(on ? 'Pinned' : 'Pin');
       if (state.listMode === 'pinned') { state.rows = [...state.pins.values()]; renderList(); }
     });
-    const prev = bar.appendChild(el('button', 'btn', 'Compare with previous'));
-    prev.title = 'Compare with the previous ' + reqLabel(r);
+    const prev = bar.appendChild(el('button', 'btn', i18n('Compare with previous')));
+    prev.title = i18n('Compare with the previous {r}', { r: reqLabel(r) });
     prev.addEventListener('click', () => comparePrevious(r, false));
-    const run = bar.appendChild(el('button', 'btn', 'Compare with before restart'));
-    run.title = 'Compare with the last ' + reqLabel(r) + ' before this server was restarted';
+    const run = bar.appendChild(el('button', 'btn', i18n('Compare with before restart')));
+    run.title = i18n('Compare with the last {r} before this server was restarted', { r: reqLabel(r) });
     run.addEventListener('click', () => comparePrevious(r, true));
     const others = [...state.pins.values()].filter((p) => keyOf(p) !== keyOf(r)).sort((a, b) => b.ts - a.ts);
     if (others.length) {
       const base = others.find((p) => sameReq(p, r)) || others[0];
-      const cmp = bar.appendChild(el('button', 'btn', 'Compare with pinned'));
-      cmp.title = 'Compare with pinned ' + reqLabel(base) + ' (' + fmtDateTime(base.ts) + ')';
+      const cmp = bar.appendChild(el('button', 'btn', i18n('Compare with pinned')));
+      cmp.title = i18n('Compare with pinned {r}', { r: reqLabel(base) }) + ' (' + fmtDateTime(base.ts) + ')';
       cmp.addEventListener('click', async () => {
         const full = await fetchRequest(base);
-        if (!full) { toast('The pinned request could not be loaded.'); return; }
+        if (!full) { toast(i18n('The pinned request could not be loaded.')); return; }
         showCompare(Object.assign(full, { w: base.w }), r);
       });
     }
@@ -698,7 +726,7 @@
         + (otherRun ? '&run=1' : ''), { cache: 'no-store' });
     } catch (e) { /* 아래 */ }
     if (!res || !res.ok) {
-      toast(otherRun ? 'No earlier ' + reqLabel(r) + ' from before the last restart.' : 'No earlier ' + reqLabel(r) + '.');
+      toast(i18n(otherRun ? 'No earlier {r} from before the last restart.' : 'No earlier {r}.', { r: reqLabel(r) }));
       return;
     }
     const prev = await res.json();
@@ -732,15 +760,15 @@
     box.textContent = '';
     const head = box.appendChild(el('div', 'd-head'));
     const top = head.appendChild(el('div', 'd-title'));
-    const back = top.appendChild(el('button', 'btn back', '← Back'));
+    const back = top.appendChild(el('button', 'btn back', '← ' + i18n('Back')));
     back.addEventListener('click', () => {
       if (state.detail) renderDetail(state.detail.full || Object.assign({ d: null }, state.detail.r), state.detail.r);
     });
-    top.appendChild(document.createTextNode(' Compare · ' + reqLabel(b)));
+    top.appendChild(document.createTextNode(' ' + i18n('Compare') + ' · ' + reqLabel(b)));
     const restarted = History_pid(a.id) !== History_pid(b.id) || a.w !== b.w;
     const sub = head.appendChild(el('div', 'd-meta'));
-    sub.appendChild(el('span', null, restarted ? 'Before and after a restart' : 'Same server run'));
-    if (!sameReq(a, b)) sub.appendChild(el('span', 'warn-text', 'Different requests: ' + reqLabel(a) + ' vs ' + reqLabel(b)));
+    sub.appendChild(el('span', null, i18n(restarted ? 'Before and after a restart' : 'Same server run')));
+    if (!sameReq(a, b)) sub.appendChild(el('span', 'warn-text', i18n('Different requests') + ': ' + reqLabel(a) + ' vs ' + reqLabel(b)));
 
     const da = a.d || {}, db = b.d || {};
     const sqlA = da.sql || [], sqlB = db.sql || [], flowA = da.flow || [], flowB = db.flow || [];
@@ -748,28 +776,28 @@
     const body = box.appendChild(el('div', 'tab-body'));
     // 한 건끼리는 워밍업 등으로 흔들리므로, 실행이 다르면 각 실행의 같은 요청 전체를 중앙값·평균으로 먼저 보여준다
     if (restarted) renderRunStats(body.appendChild(el('div')), a, b);
-    body.appendChild(el('div', 'cmp-title', 'These two requests'));
+    body.appendChild(el('div', 'cmp-title', i18n('These two requests')));
     const t = body.appendChild(el('table', 'cmp'));
     const hr = t.appendChild(el('thead')).appendChild(el('tr'));
-    ['', 'Before', 'After', 'Change'].forEach((c) => hr.appendChild(el('th', null, c)));
+    ['', 'Before', 'After', 'Change'].forEach((c) => hr.appendChild(el('th', null, i18n(c))));
     const tb = t.appendChild(el('tbody'));
     const whenCell = (x) => {
       const td = el('td', 'num');
       const link = td.appendChild(el('a', 'link', fmtDateTime(x.ts)));
       link.href = '#';
-      link.title = 'Open this request';
+      link.title = i18n('Open this request');
       link.addEventListener('click', (e) => { e.preventDefault(); openDetail(x); });
-      if (state.pins.has(keyOf(x))) td.appendChild(el('span', 'badge', 'Pinned'));
+      if (state.pins.has(keyOf(x))) td.appendChild(el('span', 'badge', i18n('Pinned')));
       return td;
     };
     const timeRow = tb.appendChild(el('tr'));
-    timeRow.appendChild(el('td', null, 'Time'));
+    timeRow.appendChild(el('td', null, i18n('Time')));
     timeRow.appendChild(whenCell(a));
     timeRow.appendChild(whenCell(b));
     timeRow.appendChild(el('td'));
     const row = (label, va, vb, fmt, lowerIsBetter) => {
       const tr = tb.appendChild(el('tr'));
-      tr.appendChild(el('td', null, label));
+      tr.appendChild(el('td', null, i18n(label)));
       tr.appendChild(el('td', 'num', va == null ? '-' : fmt(va)));
       tr.appendChild(el('td', 'num', vb == null ? '-' : fmt(vb)));
       tr.appendChild(changeCell(va, vb, fmt, lowerIsBetter));
@@ -780,8 +808,8 @@
     row('Log lines', a.lc || 0, b.lc || 0, fmtN);
     row('Methods traced', flowA.length + (da.flowDrop || 0), flowB.length + (db.flowDrop || 0), fmtN);
     const st = tb.appendChild(el('tr'));
-    st.appendChild(el('td', null, 'Result'));
-    const res = (x) => el('td', 'num' + (x.e ? ' err-text' : ''), (isBatch(x) ? 'batch' : 'Status ' + x.s) + (x.e ? ' · Error' : ''));
+    st.appendChild(el('td', null, i18n('Result')));
+    const res = (x) => el('td', 'num' + (x.e ? ' err-text' : ''), (isBatch(x) ? i18n('batch') : i18n('Status') + ' ' + x.s) + (x.e ? ' · ' + i18n('Error') : ''));
     st.appendChild(res(a)); st.appendChild(res(b)); st.appendChild(el('td'));
 
 
@@ -802,22 +830,22 @@
       .map((x) => Object.assign(x, { diff: (x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0), dn: (x.b ? x.b.n : 0) - (x.a ? x.a.n : 0) }))
       .sort((x, y) => (Math.abs(y.dn) > 0) - (Math.abs(x.dn) > 0) || Math.abs(y.diff) - Math.abs(x.diff));
     body.appendChild(el('div', 'cmp-title', 'SQL (' + sqlA.length + ' → ' + sqlB.length + ')'));
-    if (!sqlRows.length) body.appendChild(el('div', 'muted', 'No SQL in either request.'));
+    if (!sqlRows.length) body.appendChild(el('div', 'muted', i18n('No SQL in either request.')));
     else {
       const res2 = Object.assign({}, da.res || {}, db.res || {});
       const st2 = body.appendChild(el('table', 'cmp'));
       const h2 = st2.appendChild(el('thead')).appendChild(el('tr'));
-      ['SQL', 'Before', 'After', 'Change'].forEach((c) => h2.appendChild(el('th', null, c)));
+      ['SQL', 'Before', 'After', 'Change'].forEach((c) => h2.appendChild(el('th', null, i18n(c))));
       const b2 = st2.appendChild(el('tbody'));
       for (const x of sqlRows.slice(0, 200)) {
         const g = x.b || x.a;
         const tr = b2.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
         const td = tr.appendChild(el('td', 'q'));
-        if (!x.a) td.appendChild(el('span', 'badge warn', 'new'));
-        if (!x.b) td.appendChild(el('span', 'badge', 'gone'));
+        if (!x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
+        if (!x.b) td.appendChild(el('span', 'badge', i18n('gone')));
         if (g.mid) td.appendChild(midLink(g.mid, res2[g.mid]));
         const q = td.appendChild(el('code', null, g.q));
-        q.title = 'Click to expand';
+        q.title = i18n('Click to expand');
         q.addEventListener('click', () => q.classList.toggle('open'));
         const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
         tr.appendChild(cell(x.a));
@@ -842,18 +870,18 @@
       const fk = [...new Set([...fa.keys(), ...fb.keys()])].map((k) => ({ a: fa.get(k), b: fb.get(k) }))
         .map((x) => Object.assign(x, { diff: (x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0) }))
         .sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
-      body.appendChild(el('div', 'cmp-title', 'Methods (' + fk.length + ')'));
+      body.appendChild(el('div', 'cmp-title', i18n('Methods') + ' (' + fk.length + ')'));
       const ft = body.appendChild(el('table', 'cmp'));
       const h3 = ft.appendChild(el('thead')).appendChild(el('tr'));
-      ['Method', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, c)));
+      ['Method', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, i18n(c))));
       const b3 = ft.appendChild(el('tbody'));
       for (const x of fk.slice(0, 100)) {
         const g = x.b || x.a;
         const tr = b3.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
         const td = tr.appendChild(el('td', 'mname'));
-        if (!x.a) td.appendChild(el('span', 'badge warn', 'new'));
-        if (!x.b) td.appendChild(el('span', 'badge', 'gone'));
-        if ((x.b && x.b.x) && !(x.a && x.a.x)) td.appendChild(el('span', 'badge err', 'threw'));
+        if (!x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
+        if (!x.b) td.appendChild(el('span', 'badge', i18n('gone')));
+        if ((x.b && x.b.x) && !(x.a && x.a.x)) td.appendChild(el('span', 'badge err', i18n('threw')));
         td.appendChild(methodLink(g.c, g.m));
         const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
         tr.appendChild(cell(x.a));
@@ -885,27 +913,27 @@
   }
 
   async function renderRunStats(box, a, b) {
-    box.appendChild(el('div', 'muted', 'Loading run averages…'));
+    box.appendChild(el('div', 'muted', i18n('Loading run averages…')));
     const key = state.detailKey;
     const [la, lb] = await Promise.all([sameInRun(a), sameInRun(b)]);
     if (state.detailKey !== key) return;
     box.textContent = '';
     if (!la || !lb || !la.length || !lb.length) return;
     const A = runStats(la), B = runStats(lb);
-    box.appendChild(el('div', 'cmp-title', 'All ' + reqLabel(b) + ' in each run'));
+    box.appendChild(el('div', 'cmp-title', i18n('All {r} in each run', { r: reqLabel(b) })));
     const t = box.appendChild(el('table', 'cmp'));
     const hr = t.appendChild(el('thead')).appendChild(el('tr'));
-    ['', 'Before run', 'After run', 'Change'].forEach((c) => hr.appendChild(el('th', null, c)));
+    ['', 'Before run', 'After run', 'Change'].forEach((c) => hr.appendChild(el('th', null, i18n(c))));
     const tb = t.appendChild(el('tbody'));
     const span = (x) => fmtDateTime(x.from) + (x.n > 1 ? ' – ' + fmtTime(x.to, true) : '');
     const info = tb.appendChild(el('tr'));
-    info.appendChild(el('td', null, 'Requests'));
+    info.appendChild(el('td', null, i18n('Requests')));
     info.appendChild(el('td', 'num', A.n.toLocaleString() + ' · ' + span(A)));
     info.appendChild(el('td', 'num', B.n.toLocaleString() + ' · ' + span(B)));
     info.appendChild(el('td'));
     const row = (label, va, vb, fmt) => {
       const tr = tb.appendChild(el('tr'));
-      tr.appendChild(el('td', null, label));
+      tr.appendChild(el('td', null, i18n(label)));
       tr.appendChild(el('td', 'num', fmt(va)));
       tr.appendChild(el('td', 'num', fmt(vb)));
       tr.appendChild(changeCell(va, vb, fmt));
@@ -917,13 +945,13 @@
     row('SQL count (avg)', A.sc, B.sc, fmtN);
     row('SQL time (avg)', A.st, B.st, fmtMs);
     row('Errors', A.err, B.err, fmtN);
-    if (A.n < 3 || B.n < 3) box.appendChild(el('div', 'hint-line', 'Few requests in a run: the numbers can be noisy.'));
+    if (A.n < 3 || B.n < 3) box.appendChild(el('div', 'hint-line', i18n('Few requests in a run: the numbers can be noisy.')));
   }
 
   function midLink(mid, res) {
     const a = el('a', 'mid link', mid);
     a.href = '#';
-    a.title = 'Open in IntelliJ' + (res ? ' · ' + res : '');
+    a.title = i18n('Open in IntelliJ') + (res ? ' · ' + res : '');
     a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMapper(mid, res); });
     return a;
   }
@@ -933,13 +961,13 @@
     a.appendChild(el('b', null, (c || '').split('.').pop()));
     a.appendChild(document.createTextNode('.' + m));
     a.href = '#';
-    a.title = c + '.' + m + ' · Open in IntelliJ';
+    a.title = c + '.' + m + ' · ' + i18n('Open in IntelliJ');
     a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMethod(c, m); });
     return a;
   }
 
   function renderSql(body, sqls, d, r) {
-    if (!sqls.length) { body.appendChild(el('div', 'muted', 'No SQL in this request.')); return; }
+    if (!sqls.length) { body.appendChild(el('div', 'muted', i18n('No SQL in this request.'))); return; }
     // 같은 SQL 이 5회 이상이면 N+1 의심
     const groups = new Map();
     for (const s of sqls) {
@@ -950,7 +978,7 @@
     const repeated = [...groups.entries()].filter(([, g]) => g.n >= N_PLUS_ONE).sort((a, b) => b[1].n - a[1].n);
     if (repeated.length) {
       const b = body.appendChild(el('div', 'banner'));
-      b.appendChild(el('div', null, 'N+1 suspected: the same SQL ran ' + repeated[0][1].n + ' times.'));
+      b.appendChild(el('div', null, i18n('N+1 suspected: the same SQL ran {n} times.', { n: repeated[0][1].n })));
       for (const [q, g] of repeated.slice(0, 3)) {
         const line = b.appendChild(el('div'));
         line.appendChild(el('b', null, '× ' + g.n + ' · ' + fmtMs(g.ms) + '  '));
@@ -958,9 +986,9 @@
       }
     }
     if (!sqls.some((s) => s.p) && sqls.some((s) => s.q && s.q.includes('?'))) {
-      body.appendChild(el('div', 'hint-line', 'Bind values are off for this server.'));
+      body.appendChild(el('div', 'hint-line', i18n('Bind values are off for this server.')));
     }
-    if (d.sqlDrop) body.appendChild(el('div', 'banner', d.sqlDrop + ' more SQL statements were counted but not stored (limit 500).'));
+    if (d.sqlDrop) body.appendChild(el('div', 'banner', i18n('{n} more SQL statements were counted but not stored (limit 500).', { n: d.sqlDrop })));
     const total = Math.max(r.ms, 0.01);
     const slowCut = sqls.map((s) => s.ms).sort((a, b) => b - a)[Math.min(2, sqls.length - 1)];
     const res = d.res || {};
@@ -975,13 +1003,13 @@
       if (s.mid) meta.appendChild(midLink(s.mid, res[s.mid]));
       if ((groups.get(s.q) || {}).n >= N_PLUS_ONE) meta.appendChild(el('span', 'badge warn', '× ' + groups.get(s.q).n));
       if (s.p && s.p.length) {
-        const copy = meta.appendChild(el('button', 'copy', 'Copy SQL with values'));
-        copy.title = 'Replace each ? with its bound value and copy';
+        const copy = meta.appendChild(el('button', 'copy', i18n('Copy SQL with values')));
+        copy.title = i18n('Replace each ? with its bound value and copy');
         copy.addEventListener('click', (e) => {
           e.stopPropagation();
           copyText(fillSql(s.q, s.p)).then((ok) => {
-            copy.textContent = ok ? 'Copied' : 'Copy failed';
-            setTimeout(() => { copy.textContent = 'Copy SQL with values'; }, 1500);
+            copy.textContent = i18n(ok ? 'Copied' : 'Copy failed');
+            setTimeout(() => { copy.textContent = i18n('Copy SQL with values'); }, 1500);
           });
         });
       }
@@ -1050,11 +1078,10 @@
 
   function renderFlow(body, flow, sqls, logs, d, r) {
     if (!flow.length) {
-      body.appendChild(el('div', 'muted', 'No application methods were traced in this request. '
-        + 'Classes with @Controller, @Service, @Repository or @Component are traced.'));
+      body.appendChild(el('div', 'muted', i18n('No application methods were traced in this request. Classes with @Controller, @Service, @Repository or @Component, and classes in your project packages, are traced.')));
       return;
     }
-    if (d.flowDrop) body.appendChild(el('div', 'banner', d.flowDrop + ' more method calls were counted but not stored (limit 1000).'));
+    if (d.flowDrop) body.appendChild(el('div', 'banner', i18n('{n} more method calls were counted but not stored (limit 1000).', { n: d.flowDrop })));
     const { root } = buildFlowTree(flow, sqls, logs);
     const total = Math.max(r.ms, 0.01);
     // 자기 시간(자식 메서드 제외)이 가장 큰 곳과, 전체의 20% 이상인 곳을 느린 곳으로 강조
@@ -1064,10 +1091,10 @@
     const hotCut = Math.max(5, total * 0.2);
 
     const legend = body.appendChild(el('div', 'flow-legend'));
-    legend.appendChild(el('span', null, 'Total / self time per method · '));
-    legend.appendChild(el('span', 'hot-key', 'slow'));
+    legend.appendChild(el('span', null, i18n('Total / self time per method') + ' · '));
+    legend.appendChild(el('span', 'hot-key', i18n('slow')));
     legend.appendChild(el('span', null, ' · '));
-    legend.appendChild(el('span', 'err-key', 'threw'));
+    legend.appendChild(el('span', 'err-key', i18n('threw')));
     const list = body.appendChild(el('div', 'flow'));
 
     const bar = (o, ms) => {
@@ -1105,10 +1132,10 @@
       name.title = n.c + '.' + n.m;
       const go = row.appendChild(el('a', 'go', '↗'));
       go.href = '#';
-      go.title = 'Open in IntelliJ';
+      go.title = i18n('Open in IntelliJ');
       go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMethod(n.c, n.m); });
-      if (k === hottest && k.self > 0) row.appendChild(el('span', 'badge warn', 'slowest'));
-      if (n.xp) row.appendChild(el('span', 'xp', '↑ exception passed through'));
+      if (k === hottest && k.self > 0) row.appendChild(el('span', 'badge warn', i18n('slowest')));
+      if (n.xp) row.appendChild(el('span', 'xp', '↑ ' + i18n('exception passed through')));
       row.appendChild(el('span', 'fms', fmtMs(n.ms)));
       row.appendChild(el('span', 'fself', fmtMs(Math.max(0, k.self))));
       row.appendChild(bar(n.o, n.ms));
@@ -1130,7 +1157,7 @@
       name.appendChild(document.createTextNode('.' + g.n.m));
       name.title = g.n.c + '.' + g.n.m;
       row.appendChild(el('span', 'badge warn', '× ' + g.items.length));
-      if (g.items.some((x) => x.n.x)) row.appendChild(el('span', 'badge err', 'Error'));
+      if (g.items.some((x) => x.n.x)) row.appendChild(el('span', 'badge err', i18n('Error')));
       row.appendChild(el('span', 'fms', fmtMs(g.ms)));
       row.appendChild(el('span', 'fself', ''));
       row.appendChild(bar(g.items[0].n.o, g.items[g.items.length - 1].n.o + g.items[g.items.length - 1].n.ms - g.items[0].n.o));
@@ -1176,7 +1203,7 @@
     head.appendChild(el('span', 'tog', ''));
     head.appendChild(el('span', 'fname', (isBatch(r) ? '' : r.m + ' ') + r.u));
     head.appendChild(el('span', 'fms', fmtMs(r.ms)));
-    head.appendChild(el('span', 'fself', 'self'));
+    head.appendChild(el('span', 'fself', i18n('self')));
     head.appendChild(bar(0, r.ms));
     renderKids(list, root.kids, 1);
   }
@@ -1238,8 +1265,8 @@
   }
 
   function renderLogs(body, logs, d) {
-    if (!logs.length) { body.appendChild(el('div', 'muted', 'No logs from this request thread.')); return; }
-    if (d.logDrop) body.appendChild(el('div', 'banner', d.logDrop + ' more log lines were counted but not stored (limit 1000).'));
+    if (!logs.length) { body.appendChild(el('div', 'muted', i18n('No logs from this request thread.'))); return; }
+    if (d.logDrop) body.appendChild(el('div', 'banner', i18n('{n} more log lines were counted but not stored (limit 1000).', { n: d.logDrop })));
     const t = body.appendChild(el('table', 'logs'));
     for (const l of logs) {
       const tr = t.appendChild(el('tr'));
@@ -1253,8 +1280,8 @@
   }
 
   function renderError(body, err) {
-    if (!err) { body.appendChild(el('div', 'muted', 'No error.')); return; }
-    if (err.handled) body.appendChild(el('div', 'banner err', 'Handled by the application (the response status may still be 200).'));
+    if (!err) { body.appendChild(el('div', 'muted', i18n('No error.'))); return; }
+    if (err.handled) body.appendChild(el('div', 'banner err', i18n('Handled by the application (the response status may still be 200).')));
     body.appendChild(el('div', 'err-type', err.type + (err.msg ? ': ' + err.msg : '')));
     body.appendChild(el('pre', 'stack', err.stack || ''));
   }
@@ -1300,9 +1327,9 @@
       const p = box.dataset.pane;
       const isMax = layout.max === p, isMin = layout.min.has(p) && !isMax;
       box.querySelector('.wmin').textContent = isMin ? '▾' : '–';
-      box.querySelector('.wmin').title = (isMin ? 'Restore ' : 'Minimize ') + PANES[p];
+      box.querySelector('.wmin').title = i18n(isMin ? 'Restore' : 'Minimize') + ' · ' + i18n(PANES[p]);
       box.querySelector('.wmax').textContent = isMax ? '❐' : '□';
-      box.querySelector('.wmax').title = (isMax ? 'Restore ' : 'Maximize ') + PANES[p];
+      box.querySelector('.wmax').title = i18n(isMax ? 'Restore' : 'Maximize') + ' · ' + i18n(PANES[p]);
     });
     localStorage.setItem('apm.max', layout.max);
     localStorage.setItem('apm.min', [...layout.min].join(','));
@@ -1408,9 +1435,26 @@
   $('date').addEventListener('change', () => { if (state.was) connect(state.was); });
   $('reload').addEventListener('click', () => { if (state.was) connect(state.was); });
   $('pinnedBtn').addEventListener('click', showPinned);
-  loadPins();
   setInterval(draw, 200);
   setInterval(updateStats, 1000);
   setInterval(loadWas, 5000);
-  loadWas();
+  $('lang').addEventListener('change', (e) => {
+    localStorage.setItem('apm.lang', e.target.value);
+    location.reload();
+  });
+
+  (async function start() {
+    if (!localStorage.getItem('apm.lang')) {
+      try {
+        const cfg = await (await fetch('/api/config', { cache: 'no-store' })).json();
+        if (cfg.lang === 'ko') lang = 'ko';
+      } catch (e) { /* 영어 */ }
+    }
+    $('lang').value = lang;
+    translateDom();
+    applyLayout();
+    updateStats();
+    loadPins();
+    loadWas();
+  })();
 })();

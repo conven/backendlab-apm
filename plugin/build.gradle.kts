@@ -28,12 +28,28 @@ intellijPlatform {
     projectName = "backendlab-apm"
     pluginConfiguration {
         version = project.version.toString()
+        changeNotes = """
+            <ul>
+              <li>Settings page: port (applied without restart), history days, method flow, extra packages, bind values</li>
+              <li>Method flow also traces classes without annotations in your project packages</li>
+              <li>Korean user interface</li>
+              <li>History, pinned requests, before/after comparison, open MyBatis XML and methods in the IDE</li>
+              <li>Resizable, minimizable and maximizable panes</li>
+            </ul>
+        """.trimIndent()
         ideaVersion {
             sinceBuild = "242"
             untilBuild = provider { null }
         }
     }
     buildSearchableOptions = false
+    pluginVerification {
+        ides {
+            listOf("2024.2.6", "2024.3.7.1", "2025.1.7.2", "2025.2.6.5").forEach {
+                create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, it)
+            }
+        }
+    }
     instrumentCode = false
 }
 

@@ -113,17 +113,18 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - `com.intellij.java.programPatcher` 확장점으로 `-javaagent`를 추가한다.
 - 대상: Smart Tomcat(메인 클래스 `org.apache.catalina.startup.Bootstrap`)과 Spring Boot
 - Smart Tomcat의 Run/Debug 실행기는 IntelliJ 표준 실행기를 상속하므로 주입 가능한 구조다(소스 확인, 실제 IDE 실행은 확인 안 함).
-- Gradle로 위임된 실행에는 주입되지 않을 수 있다. 확인하고 안내 문구를 둔다.
-- 설정은 application 단위로 저장한다: 사용 여부, 포트(기본 7070), 보관 기간(7일), 메서드 추적, 추가 패키지, 바인드 값 저장(기본 켜짐)
+- Gradle 작업(bootRun, appRun, tomcatRun 등)으로 띄우면 IntelliJ가 JVM을 직접 만들지 않아 주입되지 않는다. 실행할 때 한 번 알림을 띄운다(`GradleRunNotice`, "다시 보지 않기").
+- 설정(Settings > Tools > BackendLab APM, `backendlab-apm.xml`, application 단위): 사용 여부, 포트(기본 7070), 보관 기간(7일), 메서드 흐름, 프로젝트 패키지 자동 추적(기본 켜짐), 추가 패키지, 바인드 값 저장(기본 켜짐)
+- 에이전트 인자는 플러그인이 만든다: `name=실행구성,bind=false,flow=false,packages=a;b`. 자동 패키지는 모듈의 운영 소스 루트에서 폴더가 하나뿐인 동안 내려가 갈라지는 곳(두 단계 이상)이다(`ProjectPackages`).
 - 포트 변경은 IDE 재시작 없이 적용한다. 사용 중이면 다른 포트로 바꾸지 말고 알림과 설정 열기 버튼을 띄운다.
 - 에이전트 관련 설정은 다음 WAS 실행부터 적용된다고 안내한다.
+- 문구: 플러그인은 `messages/ApmBundle(_ko).properties`, 화면은 `web/i18n.js`(키 = 영어 원문). 화면 언어는 IDE 언어(`/api/config`)를 따르고 화면 오른쪽 위에서 바꿀 수 있다.
 
 ## 보안
 
 - `127.0.0.1`에만 바인딩한다. `Host` 헤더를 검사하고, POST는 `Origin`도 검사한다.
 - 외부로 데이터를 보내지 않는다.
 - SQL, 로그, 예외 메시지는 화면에 넣을 때 반드시 이스케이프한다.
-- 로그, 예외 메시지, SQL 바인드 값(기본 켜짐)에도 민감 정보가 있을 수 있음을 설정 화면과 소개글에 밝힌다.
 
 ## 개발 단계
 

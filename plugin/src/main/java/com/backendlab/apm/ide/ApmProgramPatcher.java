@@ -8,15 +8,25 @@ import com.intellij.execution.configurations.RunProfile;
 import com.intellij.execution.runners.JavaProgramPatcher;
 import com.intellij.ide.plugins.IdeaPluginDescriptor;
 import com.intellij.ide.plugins.PluginManagerCore;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.PluginId;
+import com.intellij.openapi.module.Module;
+import com.intellij.openapi.module.ModuleManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootManager;
+import com.intellij.openapi.vfs.VirtualFile;
+import org.jetbrains.jps.model.java.JavaSourceRootType;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Run/Debug 실행 직전에 -javaagent 를 추가한다 (com.intellij.java.programPatcher).
- * Smart Tomcat 과 Spring Boot 실행이 대상이다. Gradle 로 위임된 실행에는 적용되지 않는다.
+ * Smart Tomcat 과 Spring Boot 실행이 대상이다. 설정은 에이전트 인자로 넘긴다.
  */
 public final class ApmProgramPatcher extends JavaProgramPatcher {
     private static final Logger LOG = Logger.getInstance(ApmProgramPatcher.class);
@@ -26,6 +36,8 @@ public final class ApmProgramPatcher extends JavaProgramPatcher {
     @Override
     public void patchJavaParameters(Executor executor, RunProfile configuration, JavaParameters javaParameters) {
         try {
+            ApmSettings.State s = ApmSettings.current();
+            if (!s.enabled) return;
             String typeId = configuration instanceof RunConfiguration rc ? rc.getType().getId() : "";
             if (!AgentTarget.isTarget(typeId, javaParameters.getMainClass(), javaParameters.getClassPath().getPathList())) {
                 return;
@@ -39,13 +51,39 @@ public final class ApmProgramPatcher extends JavaProgramPatcher {
                 LOG.warn("BackendLab APM agent jar not found");
                 return;
             }
-            String name = AgentTarget.sanitize(configuration.getName());
-            vm.add("-javaagent:" + agent + "=name=" + name);
+            Project project = configuration instanceof RunConfiguration rc ? rc.getProject() : null;
+            String args = agentArgs(AgentTarget.sanitize(configuration.getName()), s,
+                    s.flow && s.autoPackages && project != null ? sourceRoots(project) : Collections.emptyList());
+            vm.add("-javaagent:" + agent + "=" + args);
             ApmServerService.getInstance().ensureStarted();
-            LOG.info("BackendLab APM agent attached to '" + configuration.getName() + "' (" + executor.getId() + ")");
+            LOG.info("BackendLab APM agent attached to '" + configuration.getName() + "' (" + executor.getId() + "): " + args);
         } catch (Throwable t) {
             LOG.warn("BackendLab APM: failed to attach agent", t); // 실행 자체는 막지 않는다
         }
+    }
+
+    /** name=..,bind=false,flow=false,packages=a;b. 쉼표는 인자 구분자라 값에 넣지 않는다. */
+    static String agentArgs(String name, ApmSettings.State s, List<Path> roots) {
+        StringBuilder sb = new StringBuilder("name=").append(name);
+        if (!s.bind) sb.append(",bind=false");
+        if (!s.flow) return sb.append(",flow=false").toString();
+        String pkgs = ProjectPackages.agentValue(ProjectPackages.fromSourceRoots(roots), ProjectPackages.parse(s.packages));
+        if (!pkgs.isEmpty()) sb.append(",packages=").append(pkgs);
+        return sb.toString();
+    }
+
+    /** 프로젝트의 운영 소스 루트 (테스트 제외) */
+    private static List<Path> sourceRoots(Project project) {
+        return ReadAction.compute(() -> {
+            List<Path> out = new ArrayList<>();
+            if (project.isDisposed()) return out;
+            for (Module m : ModuleManager.getInstance(project).getModules()) {
+                for (VirtualFile f : ModuleRootManager.getInstance(m).getSourceRoots(JavaSourceRootType.SOURCE)) {
+                    if (f.isInLocalFileSystem()) out.add(f.toNioPath());
+                }
+            }
+            return out;
+        });
     }
 
     static Path agentJar() {

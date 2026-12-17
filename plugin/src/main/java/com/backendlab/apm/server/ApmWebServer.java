@@ -111,6 +111,7 @@ public final class ApmWebServer {
             }
             switch (path) {
                 case "/api/was" -> send(ex, 200, JSON, wasJson(dirs.list()));
+                case "/api/config" -> send(ex, 200, JSON, "{\"lang\":\"" + ("ko".equals(opener.language()) ? "ko" : "en") + "\"}");
                 case "/api/stream" -> stream(ex, query(ex));
                 case "/api/request" -> request(ex, query(ex));
                 case "/api/history" -> history(ex, query(ex));
