@@ -1,0 +1,30 @@
+<idea-plugin>
+    <id>com.backendlab.apm</id>
+    <name>BackendLab APM</name>
+    <vendor>BackendLab</vendor>
+
+    <description><![CDATA[
+    Local APM for development. Run Tomcat (Smart Tomcat) or Spring Boot from IntelliJ IDEA and
+    open <a href="http://localhost:7070">http://localhost:7070</a> to see a live response time distribution chart.
+    Data stays on your machine (<code>~/.backendlab-apm</code>) and is never sent anywhere.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.java</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <java.programPatcher implementation="com.backendlab.apm.ide.ApmProgramPatcher"/>
+        <notificationGroup id="BackendLab APM" displayType="BALLOON"/>
+    </extensions>
+
+    <applicationListeners>
+        <listener class="com.backendlab.apm.ide.ApmStartupListener" topic="com.intellij.ide.AppLifecycleListener"/>
+    </applicationListeners>
+
+    <actions>
+        <action id="BackendLabApm.Open" class="com.backendlab.apm.ide.OpenApmAction"
+                text="Open BackendLab APM" description="Open the BackendLab APM dashboard in the browser">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

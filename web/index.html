@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BackendLab APM</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">BackendLab <b>APM</b></div>
+  <label class="field">WAS
+    <select id="was"></select>
+  </label>
+  <label class="field">Period
+    <select id="period">
+      <option value="live" selected>Live (5 min)</option>
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
+  <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
+  <div class="spacer"></div>
+  <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
+</header>
+
+<main>
+  <section class="stats">
+    <div><span class="k">Requests</span><span id="stCount" class="v">0</span></div>
+    <div><span class="k">Errors</span><span id="stErr" class="v err">0</span></div>
+    <div><span class="k">Avg</span><span id="stAvg" class="v">-</span></div>
+    <div><span class="k">p95</span><span id="stP95" class="v">-</span></div>
+    <div><span class="k">Max</span><span id="stMax" class="v">-</span></div>
+  </section>
+
+  <section class="chart-card">
+    <div class="chart-title">Response time distribution
+      <span class="legend"><i class="ok"></i>OK <i class="ng"></i>Error</span>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart"></canvas>
+      <div id="tip" class="tip" hidden></div>
+      <div id="empty" class="empty">Waiting for requests… Start Tomcat or Spring Boot from IntelliJ (Run or Debug).</div>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
