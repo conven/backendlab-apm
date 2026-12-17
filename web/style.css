@@ -188,3 +188,51 @@ a.mid.link { color: #5b21b6; }
 .cmp-title { font-weight: 600; margin: 4px 0 6px; }
 .warn-text { color: #9a5b00; }
 .err-text { color: var(--err); }
+
+/* ---- 영역 크기 조절, 최소화, 최대화 ---- */
+.chart-card { min-height: 140px; }
+.panel { position: relative; }
+.win-btns { display: inline-flex; gap: 2px; margin-left: 10px; }
+.pane-head .win-btns { margin-left: auto; }
+.wbtn { width: 22px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: none;
+  color: var(--muted); cursor: pointer; font-size: 12px; line-height: 18px; }
+.wbtn:hover { background: #eef1f5; border-color: var(--line); color: var(--text); }
+.split-h { position: absolute; left: 0; right: 0; top: -12px; height: 12px; cursor: row-resize; z-index: 2; }
+.split-h::after { content: ''; position: absolute; left: 50%; top: 5px; width: 40px; height: 3px; margin-left: -20px;
+  border-radius: 2px; background: #cfd5dd; }
+.split-h:hover::after, .resizing .split-h::after { background: var(--ok); }
+.split-v { flex: 0 0 8px; margin: 0 -10px 0 -10px; cursor: col-resize; position: relative; z-index: 2; }
+.split-v::after { content: ''; position: absolute; top: 50%; left: 3px; width: 3px; height: 40px; margin-top: -20px;
+  border-radius: 2px; background: #cfd5dd; }
+.split-v:hover::after, .resizing .split-v::after { background: var(--ok); }
+.list-pane[hidden] + .split-v { display: none; }
+.resizing, .resizing * { user-select: none; }
+.resizing canvas { pointer-events: none; }
+.list-pane { min-width: 0; }
+
+/* 최대화: 한 영역이 main 을 채운다 */
+body.max-chart .stats, body.max-chart #panel { display: none !important; }
+body.max-list .stats, body.max-list .chart-card, body.max-list .split-v, body.max-list .detail-pane,
+body.max-detail .stats, body.max-detail .chart-card, body.max-detail .split-v, body.max-detail .list-pane { display: none !important; }
+body.max-list #panel, body.max-detail #panel { flex: 1; height: auto !important; margin-top: 0; }
+body.max-list .list-pane { flex: 1 1 auto !important; }
+body.max-list .split-h, body.max-detail .split-h { display: none; }
+
+/* 최소화: 분포도는 제목 줄만, 목록/상세는 세로 띠 */
+body.min-chart .chart-wrap, body.min-chart .chart-card .hint { display: none; }
+body.min-chart .chart-card { flex: 0 0 auto; min-height: 0; padding-bottom: 6px; }
+body.min-chart #panel { flex: 1; height: auto !important; }
+body.min-chart .split-h { display: none; }
+body.min-list .list-pane, body.min-detail .detail-pane { flex: 0 0 34px !important; overflow: hidden; }
+body.min-list .list-pane .list-scroll, body.min-list .list-pane .field,
+body.min-detail .detail-pane .detail, body.min-detail .detail-pane .close { display: none; }
+body.min-list .list-pane .pane-head, body.min-detail .detail-pane .pane-head {
+  writing-mode: vertical-rl; height: 100%; justify-content: flex-start; border-bottom: 0; padding: 10px 6px; cursor: pointer; }
+body.min-list .list-pane .win-btns, body.min-detail .detail-pane .win-btns { margin: 8px 0 0; }
+body.min-list:not(.min-detail) .detail-pane { flex: 1; }
+body.min-detail:not(.min-list) .list-pane { flex: 1 1 auto !important; }
+body.min-list .split-v, body.min-detail .split-v { display: none; }
+/* 아래 패널이 닫혀 있으면 최소화한 분포도도 보여준다 (화면이 비지 않게) */
+body.min-chart:has(#panel[hidden]) .chart-wrap { display: block; }
+body.min-chart:has(#panel[hidden]) .chart-card .hint { display: block; }
+body.min-chart:has(#panel[hidden]) .chart-card { flex: 1; min-height: 140px; }

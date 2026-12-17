@@ -60,6 +60,7 @@
     <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
       <button id="liveBtn" class="live-btn" hidden></button>
       <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over restart-key">┆ restart</span> <span class="over">▲ above Y max</span></span>
+      <span class="win-btns" data-pane="chart"></span>
     </div>
     <div class="chart-wrap">
       <canvas id="chart"></canvas>
@@ -70,6 +71,7 @@
   </section>
 
   <section id="panel" class="panel" hidden>
+    <div id="splitMain" class="split-h" title="Drag to resize · Double-click to reset"></div>
     <div id="listPane" class="list-pane" hidden>
       <div class="pane-head">
         <span id="listTitle"></span>
@@ -80,11 +82,13 @@
             <option value="sql">Most SQL time</option>
           </select>
         </label>
+        <span class="win-btns" data-pane="list"></span>
       </div>
       <div class="list-scroll"><table id="list" class="list"></table></div>
     </div>
+    <div id="splitPanel" class="split-v" title="Drag to resize · Double-click to reset"></div>
     <div id="detailPane" class="detail-pane">
-      <div class="pane-head"><span>Request detail</span><button id="closePanel" class="close" title="Close (Esc)">✕</button></div>
+      <div class="pane-head"><span>Request detail</span><span class="win-btns" data-pane="detail"></span><button id="closePanel" class="close" title="Close (Esc)">✕</button></div>
       <div id="detail" class="detail"><div class="muted pad">Select a request.</div></div>
     </div>
   </section>

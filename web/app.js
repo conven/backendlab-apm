@@ -235,6 +235,7 @@
     state.detailKey = null;
     state.detail = null;
     $('panel').hidden = true;
+    if (layout.max === 'list' || layout.max === 'detail') { layout.max = ''; applyLayout(); }
   }
 
   function resume() {
@@ -1280,6 +1281,98 @@
     const d = new Date(t), p = (n) => String(n).padStart(2, '0');
     return p(d.getHours()) + ':' + p(d.getMinutes()) + (sec ? ':' + p(d.getSeconds()) : '');
   }
+
+  // ---------------------------------------------------------------- 영역 크기, 최소화, 최대화
+  // 상태는 localStorage 에 남긴다. 최대화는 한 영역만, 최소화는 영역마다 따로
+  const layout = {
+    max: localStorage.getItem('apm.max') || '',
+    min: new Set((localStorage.getItem('apm.min') || '').split(',').filter(Boolean)),
+  };
+  const PANES = { chart: 'Chart', list: 'Request list', detail: 'Request detail' };
+
+  function applyLayout() {
+    const b = document.body;
+    ['chart', 'list', 'detail'].forEach((p) => {
+      b.classList.toggle('max-' + p, layout.max === p);
+      b.classList.toggle('min-' + p, layout.min.has(p) && layout.max !== p);
+    });
+    document.querySelectorAll('.win-btns').forEach((box) => {
+      const p = box.dataset.pane;
+      const isMax = layout.max === p, isMin = layout.min.has(p) && !isMax;
+      box.querySelector('.wmin').textContent = isMin ? '▾' : '–';
+      box.querySelector('.wmin').title = (isMin ? 'Restore ' : 'Minimize ') + PANES[p];
+      box.querySelector('.wmax').textContent = isMax ? '❐' : '□';
+      box.querySelector('.wmax').title = (isMax ? 'Restore ' : 'Maximize ') + PANES[p];
+    });
+    localStorage.setItem('apm.max', layout.max);
+    localStorage.setItem('apm.min', [...layout.min].join(','));
+    state.drawSig = '';
+  }
+
+  document.querySelectorAll('.win-btns').forEach((box) => {
+    const p = box.dataset.pane;
+    const mk = (cls, fn) => {
+      const btn = box.appendChild(el('button', 'wbtn ' + cls));
+      btn.addEventListener('click', (e) => { e.stopPropagation(); fn(); applyLayout(); });
+    };
+    mk('wmin', () => {
+      if (layout.max === p) layout.max = '';
+      if (layout.min.has(p)) layout.min.delete(p); else layout.min.add(p);
+    });
+    mk('wmax', () => {
+      layout.max = layout.max === p ? '' : p;
+      layout.min.delete(p);
+    });
+  });
+  // 최소화한 목록/상세는 세로 띠로 남는다. 띠를 눌러도 펼친다
+  ['list', 'detail'].forEach((p) => {
+    $(p + 'Pane').addEventListener('click', (e) => {
+      if (layout.min.has(p) && layout.max !== p && e.target.closest('.pane-head')) {
+        layout.min.delete(p);
+        applyLayout();
+      }
+    });
+  });
+
+  /** 경계선 끌기. onMove(마우스 이벤트) 로 크기를 정하고, 더블클릭이면 reset. */
+  function splitter(bar, onMove, reset) {
+    bar.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      document.body.classList.add('resizing');
+      const move = (ev) => onMove(ev);
+      const up = () => {
+        document.body.classList.remove('resizing');
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    });
+    bar.addEventListener('dblclick', reset);
+  }
+
+  const setPanelH = (h) => {
+    $('panel').style.height = h ? h + 'px' : '';
+    if (h) localStorage.setItem('apm.panelH', h); else localStorage.removeItem('apm.panelH');
+  };
+  const setListW = (w) => {
+    $('listPane').style.flexBasis = w ? w + 'px' : '';
+    if (w) localStorage.setItem('apm.listW', w); else localStorage.removeItem('apm.listW');
+  };
+  splitter($('splitMain'), (ev) => {
+    const main = document.querySelector('main').getBoundingClientRect();
+    const h = Math.round(main.bottom - 16 - ev.clientY);
+    setPanelH(Math.max(140, Math.min(h, main.height - 330)));
+  }, () => setPanelH(0));
+  splitter($('splitPanel'), (ev) => {
+    const panel = $('panel').getBoundingClientRect();
+    const w = Math.round(ev.clientX - panel.left - 6);
+    setListW(Math.max(220, Math.min(w, panel.width - 300)));
+  }, () => setListW(0));
+  if (localStorage.getItem('apm.panelH')) setPanelH(Number(localStorage.getItem('apm.panelH')));
+  if (localStorage.getItem('apm.listW')) setListW(Number(localStorage.getItem('apm.listW')));
+  applyLayout();
 
   // ---------------------------------------------------------------- 이벤트
   const remember = (id, key) => {
