@@ -464,12 +464,14 @@
 
     const tabs = box.appendChild(el('div', 'tabs'));
     const body = box.appendChild(el('div', 'tab-body'));
+    const flow = d.flow || [];
     const defs = [
+      ['flow', 'Flow (' + (flow.length + (d.flowDrop || 0)) + ')', () => renderFlow(body, flow, sqls, logs, d, r)],
       ['sql', 'SQL (' + (r.sc || 0) + ')', () => renderSql(body, sqls, d, r)],
       ['log', 'Logs (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
       ['err', 'Error', () => renderError(body, d.err)],
     ];
-    const pick = d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
+    const pick = flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
     const buttons = {};
     const show = (id) => {
       Object.keys(buttons).forEach((k) => buttons[k].classList.toggle('on', k === id));
@@ -546,6 +548,186 @@
       }
       if (s.x) row.appendChild(el('div', 'x', s.x));
     }
+  }
+
+  // ---------------------------------------------------------------- 흐름 (메서드 트리)
+  const FLOW_GROUP_MIN = 3;
+
+  /** 전위 순서 노드(dp=깊이)와 SQL·경고 로그를 시간순 트리로 만든다. */
+  function buildFlowTree(flow, sqls, logs) {
+    const root = { kids: [], ms: 0 };
+    const nodes = flow.map((n, i) => ({ type: 'node', i, n, kids: [], self: n.ms }));
+    const stack = [root];
+    for (const node of nodes) {
+      while (stack.length > node.n.dp + 1) stack.pop();
+      const parent = stack[stack.length - 1];
+      parent.kids.push(node);
+      if (parent.type === 'node') parent.self -= node.n.ms;
+      stack.push(node);
+    }
+    const leafTo = (f) => (f != null && nodes[f] ? nodes[f] : root);
+    sqls.forEach((s, i) => leafTo(s.f).kids.push({ type: 'sql', i, s, o: s.o }));
+    logs.forEach((l) => {
+      if (/^(WARN|ERROR|FATAL)$/.test(l.lv || '')) leafTo(l.f).kids.push({ type: 'log', l, o: l.o });
+    });
+    const at = (k) => (k.type === 'node' ? k.n.o : k.o);
+    const sortKids = (p) => {
+      p.kids.sort((a, b) => at(a) - at(b));
+      p.kids.forEach((k) => k.kids && sortKids(k));
+    };
+    sortKids(root);
+    return { root, nodes };
+  }
+
+  /** 연속으로 같은 메서드를 부른 형제(N+1 반복 등)는 한 줄로 묶는다. */
+  function groupKids(kids) {
+    const out = [];
+    for (let i = 0; i < kids.length;) {
+      const k = kids[i];
+      if (k.type === 'node') {
+        let j = i + 1;
+        while (j < kids.length && kids[j].type === 'node' && kids[j].n.c === k.n.c && kids[j].n.m === k.n.m) j++;
+        if (j - i >= FLOW_GROUP_MIN) {
+          const items = kids.slice(i, j);
+          out.push({ type: 'group', items, n: k.n, ms: items.reduce((a, x) => a + x.n.ms, 0) });
+          i = j;
+          continue;
+        }
+      }
+      out.push(k);
+      i++;
+    }
+    return out;
+  }
+
+  function renderFlow(body, flow, sqls, logs, d, r) {
+    if (!flow.length) {
+      body.appendChild(el('div', 'muted', 'No application methods were traced in this request. '
+        + 'Classes with @Controller, @Service, @Repository or @Component are traced; '
+        + 'for classes without them, add -Dbackendlab.apm.packages=com.your.package to the VM options.'));
+      return;
+    }
+    if (d.flowDrop) body.appendChild(el('div', 'banner', d.flowDrop + ' more method calls were counted but not stored (limit 1000).'));
+    const { root } = buildFlowTree(flow, sqls, logs);
+    const total = Math.max(r.ms, 0.01);
+    // 자기 시간(자식 메서드 제외)이 가장 큰 곳과, 전체의 20% 이상인 곳을 느린 곳으로 강조
+    const selfs = [];
+    (function walk(p) { p.kids.forEach((k) => { if (k.type === 'node') { selfs.push(k); walk(k); } }); })(root);
+    const hottest = selfs.reduce((a, b) => (b.self > (a ? a.self : -1) ? b : a), null);
+    const hotCut = Math.max(5, total * 0.2);
+
+    const legend = body.appendChild(el('div', 'flow-legend'));
+    legend.appendChild(el('span', null, 'Total / self time per method · '));
+    legend.appendChild(el('span', 'hot-key', 'slow'));
+    legend.appendChild(el('span', null, ' · '));
+    legend.appendChild(el('span', 'err-key', 'threw'));
+    const list = body.appendChild(el('div', 'flow'));
+
+    const bar = (o, ms) => {
+      const b = el('span', 'fbar');
+      const i = b.appendChild(el('i'));
+      i.style.left = Math.min(100, (o / total) * 100) + '%';
+      i.style.width = Math.max(0.5, Math.min(100, (ms / total) * 100)) + '%';
+      return b;
+    };
+    const shortType = (c) => (c || '').split('.').pop();
+
+    function addRow(container, depth, cls) {
+      const row = container.appendChild(el('div', 'frow ' + (cls || '')));
+      row.style.paddingLeft = 6 + depth * 16 + 'px';
+      return row;
+    }
+
+    function renderKids(container, kids, depth) {
+      for (const k of groupKids(kids)) {
+        if (k.type === 'node') renderNode(container, k, depth);
+        else if (k.type === 'group') renderGroup(container, k, depth);
+        else if (k.type === 'sql') renderSqlLeaf(container, k, depth);
+        else renderLogLeaf(container, k, depth);
+      }
+    }
+
+    function renderNode(container, k, depth) {
+      const n = k.n;
+      const hot = k === hottest || k.self >= hotCut;
+      const row = addRow(container, depth, (n.x ? 'threw' : n.xp ? 'passed' : '') + (hot ? ' hot' : ''));
+      const tog = row.appendChild(el('span', 'tog', k.kids.length ? '▾' : ''));
+      const name = row.appendChild(el('span', 'fname'));
+      name.appendChild(el('b', null, shortType(n.c)));
+      name.appendChild(document.createTextNode('.' + n.m));
+      name.title = n.c + '.' + n.m;
+      if (k === hottest && k.self > 0) row.appendChild(el('span', 'badge warn', 'slowest'));
+      if (n.xp) row.appendChild(el('span', 'xp', '↑ exception passed through'));
+      row.appendChild(el('span', 'fms', fmtMs(n.ms)));
+      row.appendChild(el('span', 'fself', fmtMs(Math.max(0, k.self))));
+      row.appendChild(bar(n.o, n.ms));
+      if (n.x) addRow(container, depth + 1, 'xline').appendChild(el('span', 'x', '✕ ' + n.x));
+      if (!k.kids.length) return;
+      const box = container.appendChild(el('div', 'fkids'));
+      renderKids(box, k.kids, depth + 1);
+      row.addEventListener('click', () => {
+        box.hidden = !box.hidden;
+        tog.textContent = box.hidden ? '▸' : '▾';
+      });
+    }
+
+    function renderGroup(container, g, depth) {
+      const row = addRow(container, depth, 'group');
+      const tog = row.appendChild(el('span', 'tog', '▸'));
+      const name = row.appendChild(el('span', 'fname'));
+      name.appendChild(el('b', null, shortType(g.n.c)));
+      name.appendChild(document.createTextNode('.' + g.n.m));
+      name.title = g.n.c + '.' + g.n.m;
+      row.appendChild(el('span', 'badge warn', '× ' + g.items.length));
+      if (g.items.some((x) => x.n.x)) row.appendChild(el('span', 'badge err', 'Error'));
+      row.appendChild(el('span', 'fms', fmtMs(g.ms)));
+      row.appendChild(el('span', 'fself', ''));
+      row.appendChild(bar(g.items[0].n.o, g.items[g.items.length - 1].n.o + g.items[g.items.length - 1].n.ms - g.items[0].n.o));
+      const box = container.appendChild(el('div', 'fkids'));
+      box.hidden = true;
+      let filled = false;
+      row.addEventListener('click', () => {
+        if (!filled) { g.items.forEach((x) => renderNode(box, x, depth + 1)); filled = true; }
+        box.hidden = !box.hidden;
+        tog.textContent = box.hidden ? '▸' : '▾';
+      });
+    }
+
+    function renderSqlLeaf(container, k, depth) {
+      const s = k.s;
+      const row = addRow(container, depth, 'leaf sqlleaf' + (s.x ? ' threw' : ''));
+      row.appendChild(el('span', 'tog', ''));
+      row.appendChild(el('span', 'kind', 'SQL'));
+      const q = row.appendChild(el('span', 'fq', s.q));
+      q.title = s.q;
+      row.appendChild(el('span', 'fms', fmtMs(s.ms)));
+      row.appendChild(el('span', 'fself', ''));
+      row.appendChild(bar(s.o, s.ms));
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        row.classList.toggle('open');
+      });
+    }
+
+    function renderLogLeaf(container, k, depth) {
+      const l = k.l;
+      const row = addRow(container, depth, 'leaf');
+      row.appendChild(el('span', 'tog', ''));
+      row.appendChild(el('span', 'lv ' + (l.lv || ''), l.lv || ''));
+      const m = row.appendChild(el('span', 'fq', (l.msg || '') + (l.x ? '  ' + l.x : '')));
+      m.title = m.textContent;
+      row.appendChild(el('span', 'fms', ''));
+      row.appendChild(el('span', 'fself', ''));
+      row.appendChild(el('span', 'fbar empty'));
+    }
+
+    const head = addRow(list, 0, 'froot');
+    head.appendChild(el('span', 'tog', ''));
+    head.appendChild(el('span', 'fname', (isBatch(r) ? '' : r.m + ' ') + r.u));
+    head.appendChild(el('span', 'fms', fmtMs(r.ms)));
+    head.appendChild(el('span', 'fself', 'self'));
+    head.appendChild(bar(0, r.ms));
+    renderKids(list, root.kids, 1);
   }
 
   /** SQL 의 ? 를 바인드 값으로 채운다. 문자열·식별자 따옴표와 주석 안의 ? 는 건너뛴다. */

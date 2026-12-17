@@ -117,3 +117,37 @@ pre.code { margin: 5px 0 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Consol
 pre.stack { background: #f6f7f9; border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto;
   font: 11.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre; }
 main { overflow: auto; }
+
+/* 흐름 (메서드 트리) */
+.flow-legend { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+.flow-legend .hot-key { color: #b45309; font-weight: 600; }
+.flow-legend .err-key { color: var(--err); font-weight: 600; }
+.flow { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.frow { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 6px; border-bottom: 1px solid #f0f2f5; cursor: pointer; min-height: 22px; }
+.frow:hover { background: #f4f7fd; }
+.frow .tog { flex: 0 0 10px; color: var(--muted); font-size: 10px; }
+.frow .fname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.frow .fname b { font-weight: 600; }
+.frow .fq { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #374151; }
+.frow.open .fq { white-space: pre-wrap; word-break: break-word; }
+.frow .kind { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: #e8f0fe; color: #1d4ed8; }
+.frow .fms, .frow .fself { flex: 0 0 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.frow .fself { color: var(--muted); }
+.fbar { flex: 0 0 140px; height: 8px; background: #f3f4f6; border-radius: 2px; position: relative; }
+.fbar.empty { background: transparent; }
+.fbar i { position: absolute; top: 0; bottom: 0; background: var(--ok); border-radius: 2px; }
+.frow.froot { background: #fafbfc; font-weight: 600; cursor: default; }
+.frow.hot { background: #fff7e6; }
+.frow.hot .fself { color: #b45309; font-weight: 600; }
+.frow.hot .fbar i { background: #f08c00; }
+.frow.threw { background: #fff1f1; }
+.frow.threw .fname, .frow.threw .fq { color: var(--err); }
+.frow.threw .fbar i { background: var(--err); }
+.frow.passed .fname { color: #b91c1c; }
+.frow .xp { font-size: 10px; color: #b91c1c; white-space: nowrap; }
+.frow.xline { cursor: default; background: #fff1f1; }
+.frow.xline .x { margin: 0; }
+.frow.leaf { color: #374151; }
+.frow.group .fname { color: #7a4a00; }

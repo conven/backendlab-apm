@@ -2,6 +2,7 @@ package com.backendlab.apm.agent;
 
 import com.backendlab.apm.agent.advice.BindAdvice;
 import com.backendlab.apm.agent.advice.ExecuteAdvice;
+import com.backendlab.apm.agent.advice.FlowAdvice;
 import com.backendlab.apm.agent.advice.HandledErrorAdvice;
 import com.backendlab.apm.agent.advice.HostValveAdvice;
 import com.backendlab.apm.agent.advice.Log4jAdvice;
@@ -60,8 +61,10 @@ public final class ApmAgent {
         try {
             AgentConfig config = AgentConfig.parse(args);
             RecordWriter.start(config);
-            install(inst, config.bind());
-            AgentLog.info("started: " + config.wasDir() + (config.bind() ? "" : " (bind values off)"));
+            install(inst, config);
+            AgentLog.info("started: " + config.wasDir() + (config.bind() ? "" : " (bind values off)")
+                    + (config.flow() ? "" : " (method flow off)")
+                    + (config.packages().isEmpty() ? "" : " packages=" + config.packages()));
         } catch (Throwable t) {
             AgentLog.error("disabled", t);
         }
@@ -70,7 +73,7 @@ public final class ApmAgent {
     private static final String SCHEDULED = "org.springframework.scheduling.annotation.Scheduled";
     private static final String SCHEDULES = "org.springframework.scheduling.annotation.Schedules";
 
-    private static void install(Instrumentation inst, boolean bind) {
+    private static void install(Instrumentation inst, AgentConfig config) {
         AgentBuilder builder = new AgentBuilder.Default()
                 // 클래스에 필드나 메서드를 추가하지 않는다 (디버그 핫스왑 유지)
                 .disableClassFormatChanges()
@@ -115,7 +118,13 @@ public final class ApmAgent {
                 .transform(advice(QuartzAdvice.class, named("execute").and(takesArguments(1)).and(not(isAbstract()))))
                 .type(named("org.springframework.batch.core.job.AbstractJob"))
                 .transform(advice(SpringBatchAdvice.class, named("execute").and(takesArguments(1))));
-        if (bind) {
+        if (config.flow()) {
+            // 메서드 흐름: 앱 클래스에만. 다른 계측과 같은 메서드에 겹쳐도 된다
+            builder = builder
+                    .type(FlowMatchers.types(config.packages()))
+                    .transform(advice(FlowAdvice.class, FlowMatchers.methods()));
+        }
+        if (config.bind()) {
             // 바인드 값: 기본 켜짐. 껐으면 계측하지 않는다
             builder = builder
                     .type(not(isInterface()).and(hasSuperType(named("java.sql.PreparedStatement"))))

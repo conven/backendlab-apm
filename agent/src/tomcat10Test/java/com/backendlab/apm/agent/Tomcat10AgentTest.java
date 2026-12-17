@@ -23,7 +23,7 @@ import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tomcat 10(jakarta): HikariCP 래퍼 중복 제거, SQL 에러, Logback 로그, 배치(@Scheduled, Quartz). */
+/** Tomcat 10(jakarta): HikariCP 래퍼 중복 제거, SQL 에러, Logback 로그, 배치(@Scheduled, Quartz), 메서드 흐름. */
 class Tomcat10AgentTest {
     static Tomcat tomcat;
     static int port;
@@ -75,6 +75,15 @@ class Tomcat10AgentTest {
                             throw new RuntimeException(e);
                         }
                         break;
+                    case "/flow":
+                        resp.getWriter().print(new demo.flow.OrderController(ds).list());
+                        return;
+                    case "/flow-fail":
+                        resp.getWriter().print(new demo.flow.OrderController(ds).fail());
+                        return;
+                    case "/legacy":
+                        resp.getWriter().print(new demo.plain.LegacyDao().load());
+                        return;
                     case "/log":
                         LOG.info("hello {}", "logback");
                         LOG.warn("careful", new IllegalArgumentException("bad arg"));
@@ -150,5 +159,53 @@ class Tomcat10AgentTest {
         int code = c.getResponseCode();
         c.disconnect();
         return code;
+    }
+
+    @Test
+    void recordsMethodFlowWithSqlUnderTheRepositoryMethod() throws Exception {
+        assertEquals(200, get("/app/flow"));
+        String r = Records.await("/app/flow");
+        String flow = r.substring(r.indexOf("\"flow\":["));
+        // 전위 순서, dp 는 깊이. 메타 어노테이션(@UseCase -> @Service)도 포함
+        String[] expected = {
+                "\"dp\":0,\"c\":\"demo.flow.OrderController\",\"m\":\"list\"",
+                "\"dp\":1,\"c\":\"demo.flow.OrderService\",\"m\":\"getOrders\"",
+                "\"dp\":2,\"c\":\"demo.flow.OrderRepository\",\"m\":\"findName\"",
+                "\"dp\":2,\"c\":\"demo.flow.PriceUseCase\",\"m\":\"price\"",
+                "\"dp\":2,\"c\":\"demo.flow.OrderRepository\",\"m\":\"findName\"",
+                "\"dp\":2,\"c\":\"demo.flow.PriceUseCase\",\"m\":\"price\"",
+                "\"dp\":2,\"c\":\"demo.flow.OrderService\",\"m\":\"format\"",
+        };
+        int at = 0;
+        for (String e : expected) {
+            int i = flow.indexOf(e, at);
+            assertTrue(i >= 0, "missing " + e + " in " + flow);
+            at = i + 1;
+        }
+        // 필드 접근자(getName)는 빼고, 생성자도 넣지 않는다
+        assertFalse(flow.contains("\"m\":\"getName\""), flow);
+        assertFalse(flow.contains("<init>"), flow);
+        // SQL 은 실행한 메서드 노드(findName = 2번, 4번)를 가리킨다
+        assertTrue(r.contains("\"q\":\"SELECT name FROM item WHERE id = ?\",\"f\":2"), r);
+        assertTrue(r.contains("\"q\":\"SELECT name FROM item WHERE id = ?\",\"f\":4"), r);
+    }
+
+    @Test
+    void marksWhereTheExceptionWasThrownAndWhereItPassed() throws Exception {
+        assertEquals(200, get("/app/flow-fail"));
+        String r = Records.await("/app/flow-fail");
+        assertTrue(r.contains("\"c\":\"demo.flow.OrderService\",\"m\":\"check\",\"x\":\"java.lang.IllegalArgumentException: qty < 0\""), r);
+        assertTrue(r.contains("\"c\":\"demo.flow.OrderService\",\"m\":\"place\",\"xp\":1"), r);
+        // 컨트롤러가 잡았으니 컨트롤러 노드와 요청은 에러가 아니다
+        assertTrue(r.contains("\"c\":\"demo.flow.OrderController\",\"m\":\"fail\"}"), r);
+        assertFalse(r.contains("\"e\":1"), r);
+    }
+
+    @Test
+    void extraPackagesAddPlainClassesButNotDtos() throws Exception {
+        assertEquals(200, get("/app/legacy"));
+        String r = Records.await("/app/legacy");
+        assertTrue(r.contains("\"c\":\"demo.plain.LegacyDao\",\"m\":\"load\""), r);
+        assertFalse(r.contains("ItemDto"), r);
     }
 }

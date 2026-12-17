@@ -20,6 +20,7 @@ public final class Trace {
     static final int MAX_URI = 2000;
     static final int MAX_STACK_FRAMES = 40;
     static final int N_PLUS_ONE = 5;
+    static final int MAX_METHODS = 1000;
     static final int MAX_PARAMS = 200;
     static final int MAX_PARAM_TEXT = 200;
 
@@ -41,6 +42,13 @@ public final class Trace {
     private final IdentityHashMap<Object, String> stmtSql = new IdentityHashMap<Object, String>();
     private final IdentityHashMap<Object, ArrayList<String>> stmtParams = new IdentityHashMap<Object, ArrayList<String>>();
     private int bindDepth;
+
+    // 메서드 흐름: 호출 순서(전위)대로 쌓고, 스택에는 노드 번호(-1 = 상한 초과로 버림)를 둔다
+    private final ArrayList<FlowNode> flow = new ArrayList<FlowNode>();
+    private int[] flowStack = new int[32];
+    private int flowTop;
+    private int flowDropped;
+    private Throwable flowLastThrown;
     private int prepDepth;
     private int execDepth;
 
@@ -273,6 +281,86 @@ public final class Trace {
         return "'" + text.replace("'", "''") + "'";
     }
 
+    // ---------------------------------------------------------------- 메서드 흐름
+
+    /** @return 시작 nanoTime, 기록 중인 요청/배치가 없으면 0 */
+    public static long flowEnter(String type, String method) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return 0L;
+        }
+        try {
+            long now = System.nanoTime();
+            int index = -1;
+            if (t.flow.size() < MAX_METHODS) {
+                index = t.flow.size();
+                t.flow.add(new FlowNode(now, type, method, t.flowTop));
+            } else {
+                t.flowDropped++;
+            }
+            if (t.flowTop == t.flowStack.length) {
+                int[] grown = new int[t.flowStack.length * 2];
+                System.arraycopy(t.flowStack, 0, grown, 0, t.flowTop);
+                t.flowStack = grown;
+            }
+            t.flowStack[t.flowTop++] = index;
+            return now == 0L ? 1L : now;
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+
+    public static void flowExit(long start, Throwable thrown) {
+        if (start == 0L) {
+            return;
+        }
+        Trace t = CURRENT.get();
+        if (t == null || t.flowTop == 0) {
+            return;
+        }
+        try {
+            int index = t.flowStack[--t.flowTop];
+            if (index < 0) {
+                return;
+            }
+            FlowNode n = t.flow.get(index);
+            n.nanos = System.nanoTime() - n.start;
+            if (thrown != null) {
+                // 같은 예외가 위로 전파되면 처음 던진 곳만 에러 위치로 표시한다
+                if (thrown != t.flowLastThrown) {
+                    t.flowLastThrown = thrown;
+                    n.error = cut(String.valueOf(thrown), MAX_LOG_TEXT);
+                } else {
+                    n.passed = true;
+                }
+            }
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    /** 지금 실행 중인 메서드 노드 번호, 없으면 -1 */
+    private int currentNode() {
+        return flowTop > 0 ? flowStack[flowTop - 1] : -1;
+    }
+
+    static final class FlowNode {
+        final long start;
+        final String type;
+        final String method;
+        final int depth;
+        long nanos = -1L;
+        String error;
+        boolean passed;
+
+        FlowNode(long start, String type, String method, int depth) {
+            this.start = start;
+            this.type = type;
+            this.method = method;
+            this.depth = depth;
+        }
+    }
+
     // ---------------------------------------------------------------- MyBatis
 
     /** @return 스택에 넣었는지 */
@@ -375,6 +463,10 @@ public final class Trace {
             sqls.append(",\"mid\":");
             Json.str(sqls, mapperStack.get(mapperStack.size() - 1));
         }
+        int node = currentNode();
+        if (node >= 0) {
+            sqls.append(",\"f\":").append(node);
+        }
         if (params != null && !params.isEmpty()) {
             sqls.append(",\"p\":[");
             for (int i = 0; i < params.size(); i++) {
@@ -414,6 +506,10 @@ public final class Trace {
         Json.str(logs, logger);
         logs.append(",\"msg\":");
         Json.str(logs, cut(msg, MAX_LOG_TEXT));
+        int node = currentNode();
+        if (node >= 0) {
+            logs.append(",\"f\":").append(node);
+        }
         if (x != null) {
             logs.append(",\"x\":");
             Json.str(logs, cut(x, MAX_LOG_TEXT));
@@ -467,7 +563,7 @@ public final class Trace {
     }
 
     private StringBuilder head(long nanos) {
-        StringBuilder sb = new StringBuilder(512 + sqls.length() + logs.length());
+        StringBuilder sb = new StringBuilder(512 + sqls.length() + logs.length() + flow.size() * 96);
         sb.append("{\"t\":\"req\",\"id\":\"").append(RecordWriter.pid()).append('-').append(SEQ.incrementAndGet())
                 .append("\",\"ts\":").append(startMillis)
                 .append(",\"ms\":");
@@ -522,6 +618,35 @@ public final class Trace {
             sb.append('}');
         }
         sb.append(",\"log\":[").append(logs).append(']');
+        if (!flow.isEmpty()) {
+            long now = System.nanoTime();
+            sb.append(",\"flow\":[");
+            for (int i = 0; i < flow.size(); i++) {
+                FlowNode n = flow.get(i);
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append("{\"o\":");
+                ms(sb, n.start - startNanos);
+                sb.append(",\"ms\":");
+                ms(sb, n.nanos >= 0 ? n.nanos : now - n.start);
+                sb.append(",\"dp\":").append(n.depth).append(",\"c\":");
+                Json.str(sb, n.type);
+                sb.append(",\"m\":");
+                Json.str(sb, n.method);
+                if (n.error != null) {
+                    sb.append(",\"x\":");
+                    Json.str(sb, n.error);
+                } else if (n.passed) {
+                    sb.append(",\"xp\":1");
+                }
+                sb.append('}');
+            }
+            sb.append(']');
+        }
+        if (flowDropped > 0) {
+            sb.append(",\"flowDrop\":").append(flowDropped);
+        }
         if (logDropped > 0) {
             sb.append(",\"logDrop\":").append(logDropped);
         }

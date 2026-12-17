@@ -76,9 +76,9 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). `-Dbackendlab.apm.bind=false` 또는 에이전트 인자 `bind=false`로 끈다. 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
 | 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시 |
-| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component` | getter/setter, DTO, 프록시 클래스 제외. 패키지 추가 가능 |
+| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, `-Dbackendlab.apm.flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. 어노테이션 없는 클래스는 `-Dbackendlab.apm.packages=com.a,com.b`(인자는 `packages=com.a;com.b`)로 추가. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
 
-위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2)와 `@Scheduled`, Quartz는 테스트로 확인했다. Spring Batch와 메서드 계측은 아직 확인 안 함.
+위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses)은 테스트로 확인했다. Spring Batch는 아직 확인 안 함.
 
 필수 규칙:
 

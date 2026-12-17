@@ -61,13 +61,14 @@ fun registerTomcatTest(name: String, tomcat: String, extra: List<String>, agentE
         jvmArgumentProviders.add(CommandLineArgumentProvider {
             listOf("-javaagent:${agentJar.get().asFile.absolutePath}=name=it-$name,dir=${layout.buildDirectory.get().asFile}/apm-$name$agentExtra")
         })
+        jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dapm.agentJar=${agentJar.get().asFile.absolutePath}") })
         systemProperty("apm.dir", "${layout.buildDirectory.get().asFile}/apm-$name")
         systemProperty("apm.name", "it-$name")
         doFirst { delete(layout.buildDirectory.dir("apm-$name")) }
     }
     tasks.check { dependsOn(t) }
 }
-// Tomcat 9: MyBatis 3.2.8 + H2 + Log4j2 + 바인드 값(기본 켜짐) / Tomcat 10: HikariCP + H2 + Logback + 배치(@Scheduled, Quartz) + 바인드 값 끔
+// Tomcat 9: MyBatis 3.2.8 + H2 + Log4j2 + 바인드 값(기본 켜짐) / Tomcat 10: HikariCP + H2 + Logback + 배치(@Scheduled, Quartz) + 바인드 값 끔 + 메서드 흐름, 핫스왑
 registerTomcatTest("tomcat9Test", "9.0.125", listOf(
     "org.mybatis:mybatis:3.2.8",
     "com.h2database:h2:2.1.214",
@@ -79,4 +80,4 @@ registerTomcatTest("tomcat10Test", "10.1.63", listOf(
     "ch.qos.logback:logback-classic:1.5.18",
     "org.springframework:spring-context:6.2.12",
     "org.quartz-scheduler:quartz:2.5.2",
-), ",bind=false")
+), ",bind=false,packages=demo.plain")

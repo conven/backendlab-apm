@@ -1,27 +1,38 @@
 package com.backendlab.apm.agent;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
- * 에이전트 인자: name=WAS이름,dir=저장 루트,bind=false (모두 선택).
- * 바인드 값 저장은 기본 켜짐. 인자 bind=false 또는 VM 옵션 -Dbackendlab.apm.bind=false 로 끈다.
+ * 에이전트 인자: name=WAS이름,dir=저장 루트,bind=false,flow=false,packages=com.a;com.b (모두 선택).
+ * 바인드 값과 메서드 흐름은 기본 켜짐. 인자 또는 VM 옵션 -Dbackendlab.apm.bind=false, -Dbackendlab.apm.flow=false 로 끈다.
+ * 추가 패키지는 어노테이션 없는 클래스(XML 로 등록한 빈 등)도 흐름에 넣는다: -Dbackendlab.apm.packages=com.a,com.b
  * 기본 저장 위치는 ~/.backendlab-apm/&lt;WAS 이름&gt;/
  */
 public final class AgentConfig {
     private final String name;
     private final File rootDir;
     private final boolean bind;
+    private final boolean flow;
+    private final List<String> packages;
 
-    private AgentConfig(String name, File rootDir, boolean bind) {
+    private AgentConfig(String name, File rootDir, boolean bind, boolean flow, List<String> packages) {
         this.name = name;
         this.rootDir = rootDir;
         this.bind = bind;
+        this.flow = flow;
+        this.packages = packages;
     }
 
     public static AgentConfig parse(String args) {
         String name = null;
         String dir = null;
         boolean bind = !"false".equalsIgnoreCase(System.getProperty("backendlab.apm.bind"));
+        boolean flow = !"false".equalsIgnoreCase(System.getProperty("backendlab.apm.flow"));
+        List<String> packages = new ArrayList<String>();
+        addPackages(packages, System.getProperty("backendlab.apm.packages"));
         if (args != null) {
             for (String part : args.split(",")) {
                 int eq = part.indexOf('=');
@@ -36,6 +47,10 @@ public final class AgentConfig {
                     dir = value;
                 } else if ("bind".equals(key)) {
                     bind = !"false".equalsIgnoreCase(value);
+                } else if ("flow".equals(key)) {
+                    flow = !"false".equalsIgnoreCase(value);
+                } else if ("packages".equals(key)) {
+                    addPackages(packages, value);
                 }
             }
         }
@@ -45,7 +60,7 @@ public final class AgentConfig {
         File root = dir == null || dir.isEmpty()
                 ? new File(System.getProperty("user.home"), ".backendlab-apm")
                 : new File(dir);
-        return new AgentConfig(sanitize(name), root, bind);
+        return new AgentConfig(sanitize(name), root, bind, flow, Collections.unmodifiableList(packages));
     }
 
     private static String defaultName() {
@@ -76,6 +91,32 @@ public final class AgentConfig {
 
     public String name() {
         return name;
+    }
+
+    /** 패키지 목록: 쉼표, 세미콜론, 공백으로 구분 */
+    static void addPackages(List<String> out, String value) {
+        if (value == null) {
+            return;
+        }
+        for (String p : value.split("[,;\\s]+")) {
+            String s = p.trim();
+            while (s.endsWith(".") || s.endsWith("*")) {
+                s = s.substring(0, s.length() - 1);
+            }
+            if (!s.isEmpty() && !out.contains(s)) {
+                out.add(s);
+            }
+        }
+    }
+
+    /** 메서드 흐름 기록 여부 (기본 켜짐) */
+    public boolean flow() {
+        return flow;
+    }
+
+    /** 어노테이션 없이도 흐름에 넣을 패키지 */
+    public List<String> packages() {
+        return packages;
     }
 
     /** PreparedStatement 바인드 값 저장 여부 (기본 켜짐) */

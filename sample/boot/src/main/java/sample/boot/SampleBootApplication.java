@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,10 +21,10 @@ import java.util.concurrent.ThreadLocalRandom;
 @RestController
 public class SampleBootApplication {
     private static final Logger LOG = LoggerFactory.getLogger(SampleBootApplication.class);
-    private final JdbcTemplate jdbc;
+    private final ItemService items;
 
-    public SampleBootApplication(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public SampleBootApplication(ItemService items) {
+        this.items = items;
     }
 
     public static void main(String[] args) {
@@ -40,30 +39,23 @@ public class SampleBootApplication {
 
     @GetMapping("/slow")
     public String slow() {
-        sleep(200, 1500);
-        return "ok slow";
+        return items.report();
     }
 
     @GetMapping("/items")
     public List<Map<String, Object>> items() {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, name, price FROM item ORDER BY id");
-        LOG.info("items: {}", rows.size());
-        return rows;
+        return items.list();
     }
 
     @GetMapping("/n-plus-one")
     public String nPlusOne() {
-        List<Integer> ids = jdbc.queryForList("SELECT id FROM item", Integer.class);
-        for (Integer id : ids) {
-            jdbc.queryForMap("SELECT id, name, price FROM item WHERE id = ?", id);
-        }
-        return "ok " + ids.size();
+        return "ok " + items.detailOneByOne();
     }
 
     @GetMapping("/error-sample")
     public String error() {
         sleep(10, 300);
-        throw new IllegalStateException("sample failure");
+        return items.placeOrder(0);
     }
 
     /** @ExceptionHandler 가 처리해서 200 으로 응답하지만 에러로 보여야 한다 */
@@ -98,10 +90,7 @@ public class SampleBootApplication {
     /** 10초마다 도는 시험용 배치 */
     @Scheduled(fixedDelay = 10000, initialDelay = 3000)
     public void settle() {
-        sleep(100, 900);
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM item", Integer.class);
-        jdbc.update("UPDATE item SET price = price");
-        LOG.info("settlement batch done: {} items", n);
+        items.settle();
     }
 
     static class OrderNotFoundException extends RuntimeException {
