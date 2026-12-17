@@ -3,19 +3,17 @@ package com.backendlab.apm.server;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
-import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -41,13 +39,15 @@ public final class ApmWebServer {
             "svg", "image/svg+xml");
 
     private final WasDirs dirs;
+    private final Opener opener;
     private final HttpServer server;
     private final ExecutorService executor;
     private final int port;
     private volatile boolean stopped;
 
-    private ApmWebServer(WasDirs dirs, HttpServer server, ExecutorService executor) {
+    private ApmWebServer(WasDirs dirs, Opener opener, HttpServer server, ExecutorService executor) {
         this.dirs = dirs;
+        this.opener = opener;
         this.server = server;
         this.executor = executor;
         this.port = server.getAddress().getPort();
@@ -55,6 +55,11 @@ public final class ApmWebServer {
 
     /** @throws java.net.BindException 포트가 사용 중이면 */
     public static ApmWebServer start(int port, Path root) throws IOException {
+        return start(port, root, Opener.NONE);
+    }
+
+    /** @throws java.net.BindException 포트가 사용 중이면 */
+    public static ApmWebServer start(int port, Path root, Opener opener) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
         AtomicInteger n = new AtomicInteger();
         ExecutorService ex = Executors.newCachedThreadPool(r -> {
@@ -62,7 +67,7 @@ public final class ApmWebServer {
             t.setDaemon(true);
             return t;
         });
-        ApmWebServer s = new ApmWebServer(new WasDirs(root), server, ex);
+        ApmWebServer s = new ApmWebServer(new WasDirs(root), opener, server, ex);
         server.setExecutor(ex);
         server.createContext("/", s::handle);
         server.start();
@@ -85,15 +90,33 @@ public final class ApmWebServer {
                 send(ex, 403, "text/plain", "Forbidden host");
                 return;
             }
+            String path = ex.getRequestURI().getPath();
+            if ("POST".equals(ex.getRequestMethod())) {
+                if (!postAllowed(ex)) {
+                    send(ex, 403, "text/plain", "Forbidden origin");
+                    return;
+                }
+                Map<String, String> q = query(ex);
+                switch (path) {
+                    case "/api/open" -> open(ex, q);
+                    case "/api/pin" -> pin(ex, q, true);
+                    case "/api/unpin" -> pin(ex, q, false);
+                    default -> send(ex, 404, "text/plain", "Not found");
+                }
+                return;
+            }
             if (!"GET".equals(ex.getRequestMethod())) {
                 send(ex, 405, "text/plain", "Method not allowed");
                 return;
             }
-            String path = ex.getRequestURI().getPath();
             switch (path) {
-                case "/api/was" -> send(ex, 200, "application/json; charset=utf-8", wasJson(dirs.list()));
+                case "/api/was" -> send(ex, 200, JSON, wasJson(dirs.list()));
                 case "/api/stream" -> stream(ex, query(ex));
                 case "/api/request" -> request(ex, query(ex));
+                case "/api/history" -> history(ex, query(ex));
+                case "/api/previous" -> previous(ex, query(ex));
+                case "/api/pinned" -> pinned(ex, query(ex));
+                case "/api/same" -> same(ex, query(ex));
                 default -> serveStatic(ex, path);
             }
         } catch (IOException e) {
@@ -108,6 +131,20 @@ public final class ApmWebServer {
         host = host.toLowerCase(Locale.ROOT);
         return host.equals("127.0.0.1:" + port) || host.equals("localhost:" + port) || host.equals("[::1]:" + port);
     }
+
+    /**
+     * POST 는 같은 화면에서 온 것만 받는다. Origin 이 이 서버이고, 다른 사이트의 폼이 보낼 수 없는 헤더(X-APM)가 있어야 한다.
+     * 그런 헤더가 붙은 교차 출처 요청은 브라우저가 사전 요청(OPTIONS)을 먼저 보내는데, 이 서버는 허용하지 않는다.
+     */
+    boolean postAllowed(HttpExchange ex) {
+        String origin = ex.getRequestHeaders().getFirst("Origin");
+        if (origin == null || !"1".equals(ex.getRequestHeaders().getFirst("X-APM"))) return false;
+        origin = origin.toLowerCase(Locale.ROOT);
+        return origin.equals("http://127.0.0.1:" + port) || origin.equals("http://localhost:" + port)
+                || origin.equals("http://[::1]:" + port);
+    }
+
+    private static final String JSON = "application/json; charset=utf-8";
 
     /** was=* 이면 모든 WAS 를 한 스트림으로 합친다 (브라우저 연결 수 제한 회피). */
     static final String ALL = "*";
@@ -179,7 +216,7 @@ public final class ApmWebServer {
 
     private static final Pattern REQ_ID = Pattern.compile("\\d{1,10}-\\d{1,19}");
 
-    /** 요청 하나의 상세. 기록 시각의 날짜 파일(과 다음 날)에서 찾는다. */
+    /** 요청 하나의 상세. 기록 시각의 날짜 파일(과 다음 날), 고정 파일에서 찾는다. */
     private void request(HttpExchange ex, Map<String, String> q) throws IOException {
         Optional<Path> dir = dirs.resolve(q.get("was"));
         String id = q.get("id");
@@ -188,22 +225,161 @@ public final class ApmWebServer {
             send(ex, 404, "text/plain", "Not found");
             return;
         }
-        String prefix = "{\"t\":\"req\",\"id\":\"" + id + "\"";
-        LocalDate day = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate();
-        for (LocalDate d : new LocalDate[]{day, day.plusDays(1)}) {
-            Path f = dir.get().resolve(d + ".jsonl");
-            if (!Files.isRegularFile(f)) continue;
-            try (BufferedReader r = Files.newBufferedReader(f, StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    if (line.startsWith(prefix)) {
-                        send(ex, 200, "application/json; charset=utf-8", line);
-                        return;
-                    }
-                }
-            }
+        String line = History.find(dir.get(), id, ts);
+        if (line == null) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
         }
-        send(ex, 404, "text/plain", "Not found");
+        send(ex, 200, JSON, History.pinned(dir.get(), id) ? withPin(line) : line);
+    }
+
+    private static String withPin(String line) {
+        return "{\"pin\":1," + line.substring(1);
+    }
+
+    static final int HISTORY_MAX = 200_000;
+
+    /** 기간 조회: {"starts":[...],"truncated":bool,"items":[요약...]}. items 는 시간순이 아닐 수 있다(WAS 여러 개). */
+    private void history(HttpExchange ex, Map<String, String> q) throws IOException {
+        long from = parseLong(q.get("from")), to = parseLong(q.get("to"));
+        List<Path> targets = targets(q.get("was"));
+        if (targets == null || from <= 0 || to < from || to - from > 32L * 24 * 3600 * 1000) {
+            send(ex, 400, "text/plain", "Bad request");
+            return;
+        }
+        List<String> items = new ArrayList<>();
+        List<String> starts = new ArrayList<>();
+        boolean[] truncated = {false};
+        for (Path d : targets) {
+            String prefix = "{\"w\":\"" + d.getFileName() + "\",";
+            History.range(d, from, to, line -> {
+                if (items.size() >= HISTORY_MAX) {
+                    truncated[0] = true;
+                    return;
+                }
+                items.add(prefix + summary(line).substring(1));
+            }, line -> starts.add(prefix + line.substring(1)));
+        }
+        ex.getResponseHeaders().set("Content-Type", JSON);
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(200, 0);
+        try (Writer w = new BufferedWriter(new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8), 1 << 16)) {
+            w.write("{\"starts\":[" + String.join(",", starts) + "],\"truncated\":" + truncated[0] + ",\"items\":[");
+            for (int i = 0; i < items.size(); i++) {
+                if (i > 0) w.write(',');
+                w.write(items.get(i));
+            }
+            w.write("]}");
+        }
+    }
+
+    /** was=* 이면 모든 WAS 폴더, 아니면 그 하나. 모르는 이름이면 null. */
+    private List<Path> targets(String was) {
+        if (ALL.equals(was)) {
+            List<Path> out = new ArrayList<>();
+            for (WasDirs.Was w : dirs.list()) dirs.resolve(w.id()).ifPresent(out::add);
+            return out;
+        }
+        return dirs.resolve(was).map(List::of).orElse(null);
+    }
+
+    /** 같은 URL 의 직전 요청(run=1 이면 재시작 전 실행의 마지막 요청) 전체 줄. */
+    private void previous(HttpExchange ex, Map<String, String> q) throws IOException {
+        Optional<Path> dir = dirs.resolve(q.get("was"));
+        String id = q.get("id");
+        long ts = parseLong(q.get("ts"));
+        if (dir.isEmpty() || id == null || !REQ_ID.matcher(id).matches() || ts <= 0) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        String target = History.find(dir.get(), id, ts);
+        String prev = target == null ? null : History.previous(dir.get(), target, "1".equals(q.get("run")));
+        if (prev == null) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        send(ex, 200, JSON, History.pinned(dir.get(), History.id(prev)) ? withPin(prev) : prev);
+    }
+
+    static final int SAME_MAX = 2000;
+    private static final Pattern PIDS = Pattern.compile("\\d{1,10}(,\\d{1,10}){0,9}");
+
+    /** 같은 메서드+URL 요청 요약(실행 pid 지정). 화면이 실행별 중앙값·평균을 계산한다. */
+    private void same(HttpExchange ex, Map<String, String> q) throws IOException {
+        Optional<Path> dir = dirs.resolve(q.get("was"));
+        String id = q.get("id"), pids = q.get("pids");
+        long ts = parseLong(q.get("ts"));
+        if (dir.isEmpty() || id == null || !REQ_ID.matcher(id).matches() || ts <= 0 || pids == null || !PIDS.matcher(pids).matches()) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        String target = History.find(dir.get(), id, ts);
+        if (target == null) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        List<String> out = new ArrayList<>();
+        for (String line : History.sameRequests(dir.get(), target, new java.util.HashSet<>(List.of(pids.split(","))), SAME_MAX)) {
+            out.add(summary(line));
+        }
+        send(ex, 200, JSON, "[" + String.join(",", out) + "]");
+    }
+
+    private void pinned(HttpExchange ex, Map<String, String> q) throws IOException {
+        List<Path> targets = targets(q.get("was"));
+        if (targets == null) {
+            send(ex, 404, "text/plain", "Unknown WAS");
+            return;
+        }
+        List<String> out = new ArrayList<>();
+        for (Path d : targets) {
+            String prefix = "{\"w\":\"" + d.getFileName() + "\",";
+            for (String line : History.pinnedLines(d)) out.add(prefix + summary(line).substring(1));
+        }
+        send(ex, 200, JSON, "[" + String.join(",", out) + "]");
+    }
+
+    private void pin(HttpExchange ex, Map<String, String> q, boolean on) throws IOException {
+        Optional<Path> dir = dirs.resolve(q.get("was"));
+        String id = q.get("id");
+        long ts = parseLong(q.get("ts"));
+        if (dir.isEmpty() || id == null || !REQ_ID.matcher(id).matches()) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        if (on) {
+            if (ts <= 0 || !History.pin(dir.get(), id, ts)) {
+                send(ex, 404, "text/plain", "Not found");
+                return;
+            }
+        } else {
+            History.unpin(dir.get(), id);
+        }
+        send(ex, 200, JSON, "{\"ok\":true}");
+    }
+
+    private static final Pattern MAPPER_ID = Pattern.compile("[\\p{L}\\p{N}_$.-]{1,300}");
+    private static final Pattern TYPE = Pattern.compile("[\\p{L}\\p{N}_$.]{1,300}");
+    private static final Pattern METHOD = Pattern.compile("[\\p{L}\\p{N}_$<>]{1,200}");
+
+    /** IDE 에서 열기. 열지 못하면 404 (화면에서 안내). */
+    private void open(HttpExchange ex, Map<String, String> q) throws IOException {
+        boolean ok;
+        String kind = q.get("kind");
+        if ("mapper".equals(kind) && valid(MAPPER_ID, q.get("id"))) {
+            String res = q.get("res");
+            ok = opener.openMapper(q.get("id"), res == null || res.length() > 1000 ? null : res);
+        } else if ("method".equals(kind) && valid(TYPE, q.get("c")) && valid(METHOD, q.get("m"))) {
+            ok = opener.openMethod(q.get("c"), q.get("m"));
+        } else {
+            send(ex, 400, "text/plain", "Bad request");
+            return;
+        }
+        send(ex, ok ? 200 : 404, JSON, "{\"ok\":" + ok + "}");
+    }
+
+    private static boolean valid(Pattern p, String v) {
+        return v != null && p.matcher(v).matches();
     }
 
     private void serveStatic(HttpExchange ex, String path) throws IOException {

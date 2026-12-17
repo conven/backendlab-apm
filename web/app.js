@@ -21,7 +21,13 @@
     sel: null,        // 드래그로 고른 영역 { t0, t1, m0, m1 } (데이터 좌표)
     drag: null,       // 드래그 중 화면 좌표
     rows: [],         // 목록에 보이는 요청
+    listMode: 'sel',  // 'sel' 드래그 선택 | 'pinned' 고정 목록
     detailKey: null,
+    detail: null,     // 상세에 띄운 요청 { r, full }
+    range: null,      // 이력 보기: { from, to }. null 이면 실시간
+    starts: [],       // WAS 시작(재시작) 기록 { w, ts, pid }
+    pins: new Map(),  // 'w/id' -> 요약
+    drawSig: '',
   };
 
   // 모든 텍스트는 textContent 로 넣는다 (SQL, 로그, 예외 메시지 이스케이프)
@@ -36,6 +42,13 @@
   const isBatch = (r) => r.k === 'batch';
   const isStatic = (r) => !isBatch(r) && STATIC_RE.test(r.u);
   const viewNow = () => (state.paused ? state.paused.at : Date.now());
+  /** 지금 분포도에 보이는 시간 범위 */
+  const win = () => {
+    if (state.range) return state.range;
+    const now = viewNow();
+    return { from: now - WINDOW_MS, to: now };
+  };
+  const isLive = () => !state.range;
 
   // ---------------------------------------------------------------- WAS 목록
   async function loadWas() {
@@ -82,14 +95,58 @@
 
   // ---------------------------------------------------------------- 실시간 스트림 (SSE)
   function connect(was) {
-    if (state.es) state.es.close();
+    if (state.es) { state.es.close(); state.es = null; }
     state.was = was;
     localStorage.setItem('apm.was', was);
     state.points = [];
     state.ids.clear();
-    resume();
+    state.starts = [];
+    closePanel();
+    state.paused = null;
     renderLegend();
-    openStream(Date.now() - WINDOW_MS);
+    const period = $('period').value;
+    if (period === 'live') {
+      state.range = null;
+      openStream(Date.now() - WINDOW_MS);
+    } else {
+      loadHistory(period);
+    }
+    updateStats();
+  }
+
+  const addStart = (r) => {
+    if (!state.starts.some((x) => x.w === r.w && x.ts === r.ts)) state.starts.push(r);
+  };
+
+  /** 지난 기간: 같은 파일을 한 번에 읽어 온다. 실시간 스트림은 닫는다. */
+  async function loadHistory(period) {
+    const now = Date.now(), day = new Date(); day.setHours(0, 0, 0, 0);
+    let from, to;
+    if (period === '10m') { from = now - 10 * 60000; to = now; }
+    else if (period === '1h') { from = now - 3600000; to = now; }
+    else if (period === 'today') { from = day.getTime(); to = now; }
+    else {
+      const v = $('date').value;
+      if (!v) { $('date').hidden = false; return; }
+      const [y, m, d] = v.split('-').map(Number);
+      from = new Date(y, m - 1, d).getTime();
+      to = new Date(y, m - 1, d + 1).getTime() - 1;
+    }
+    state.range = { from, to };
+    setConn(false, 'Loading…');
+    const was = state.was;
+    let data;
+    try {
+      const res = await fetch('/api/history?was=' + encodeURIComponent(was) + '&from=' + from + '&to=' + to, { cache: 'no-store' });
+      data = await res.json();
+    } catch (e) { setConn(false, 'Load failed'); return; }
+    if (state.was !== was || !state.range || state.range.from !== from) return; // 그새 바꿨다
+    state.points = data.items.sort((a, b) => a.ts - b.ts);
+    state.ids = new Set(state.points.map(keyOf));
+    state.starts = data.starts;
+    setConn(false, (data.truncated ? 'First ' + data.items.length.toLocaleString() + ' requests · ' : '') + 'History');
+    state.drawSig = '';
+    updateStats();
   }
 
   function openStream(since) {
@@ -100,6 +157,7 @@
       let arr;
       try { arr = JSON.parse(ev.data); } catch (e) { return; }
       for (const r of arr) {
+        if (r.t === 'start') { addStart(r); continue; }
         const k = keyOf(r);
         if (state.ids.has(k)) continue;
         state.ids.add(k);
@@ -120,9 +178,9 @@
     };
   }
 
-  function setConn(on) {
+  function setConn(on, text) {
     $('conn').className = 'conn ' + (on ? 'on' : 'off');
-    $('connText').textContent = on ? 'Live' : 'Disconnected';
+    $('connText').textContent = text || (on ? 'Live' : 'Disconnected');
   }
 
   // ---------------------------------------------------------------- 필터
@@ -135,8 +193,8 @@
   }
 
   function visible() {
-    const now = viewNow(), from = now - WINDOW_MS;
-    return state.points.filter((r) => r.ts >= from && r.ts <= now && passes(r));
+    const { from, to } = win();
+    return state.points.filter((r) => r.ts >= from && r.ts <= to && passes(r));
   }
 
   function updateStats() {
@@ -152,7 +210,10 @@
       $('stMax').textContent = fmtMs(ms[ms.length - 1]);
     }
     const btn = $('liveBtn');
-    if (state.paused) {
+    if (!isLive()) {
+      btn.textContent = 'Back to live';
+      btn.hidden = false;
+    } else if (state.paused) {
       const n = state.points.filter((r) => r.ts > state.paused.at && passes(r)).length;
       btn.textContent = (n ? n.toLocaleString() + ' new requests · ' : 'Paused · ') + 'Back to live';
       btn.hidden = false;
@@ -167,13 +228,37 @@
     updateStats();
   }
 
-  function resume() {
-    state.paused = null;
+  function closePanel() {
     state.sel = null;
     state.rows = [];
+    state.listMode = 'sel';
     state.detailKey = null;
+    state.detail = null;
     $('panel').hidden = true;
+  }
+
+  function resume() {
+    closePanel();
+    state.paused = null;
     updateStats();
+  }
+
+  function backToLive() {
+    if (isLive()) { resume(); return; }
+    $('period').value = 'live';
+    periodChanged();
+  }
+
+  function periodChanged() {
+    const p = $('period').value;
+    localStorage.setItem('apm.period', p === 'date' ? 'live' : p);
+    $('date').hidden = p !== 'date';
+    $('reload').hidden = p === 'live';
+    if (p === 'date' && !$('date').value) {
+      const d = new Date(), z = (n) => String(n).padStart(2, '0');
+      $('date').value = d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate());
+    }
+    if (state.was) connect(state.was);
   }
 
   // ---------------------------------------------------------------- 분포도
@@ -195,19 +280,28 @@
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
+    if (!isLive()) {
+      // 이력은 점이 많을 수 있어 바뀐 것이 있을 때만 다시 그린다
+      const d = state.drag, s = state.sel;
+      const sig = [w, h, dpr, state.points.length, state.starts.length, $('yMax').value, $('errorsOnly').checked,
+        $('showStatic').checked, $('showBatch').checked, $('search').value, state.hover && keyOf(state.hover), state.detailKey,
+        d && [d.x0, d.y0, d.x1, d.y1, d.moved].join(), s && [s.t0, s.t1, s.m0, s.m1, s.top].join()].join('|');
+      if (sig === state.drawSig) return;
+      state.drawSig = sig;
+    }
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     const pad = { l: 62, r: 14, t: 10, b: 28 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    const now = viewNow(), from = now - WINDOW_MS;
+    const { from, to } = win(), now = to, span = Math.max(1, to - from);
     const pts = visible();
     const ySel = $('yMax').value;
     const yMax = ySel === 'auto' ? niceMax(pts.reduce((m, r) => Math.max(m, r.ms), 0)) : Number(ySel);
-    const X = (t) => pad.l + ((t - from) / WINDOW_MS) * pw;
+    const X = (t) => pad.l + ((t - from) / span) * pw;
     const Y = (ms) => pad.t + ph - (Math.min(ms, yMax) / yMax) * ph;
-    const T = (x) => from + ((x - pad.l) / pw) * WINDOW_MS;
+    const T = (x) => from + ((x - pad.l) / pw) * span;
     const M = (y) => ((pad.t + ph - y) / ph) * yMax;
     state.layout = { X, Y, T, M, pad, pw, ph, yMax };
 
@@ -221,12 +315,27 @@
       ctx.fillText(fmtMs(v), pad.l - 8, y);
     }
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    const step = 30 * 1000;
-    for (let t = Math.ceil(from / step) * step; t <= now; t += step) {
+    // 눈금: 라벨이 8개 안팎이 되는 간격. 날짜 경계를 맞추려고 현지 시각 기준으로 계산한다
+    const labelStep = [60e3, 120e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 7200e3, 10800e3, 21600e3]
+      .find((st) => span / st <= 8) || 21600e3;
+    const step = labelStep / 2;
+    const tz = new Date(from).getTimezoneOffset() * 60000;
+    for (let t = Math.ceil((from - tz) / step) * step + tz; t <= now; t += step) {
       const x = Math.round(X(t)) + 0.5;
       ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
-      if (t % 60000 === 0) ctx.fillText(fmtTime(t), x, pad.t + ph + 7);
+      if ((t - tz) % labelStep === 0) ctx.fillText(fmtTime(t), x, pad.t + ph + 7);
     }
+    // WAS 재시작 시점
+    ctx.save();
+    ctx.strokeStyle = '#22a559'; ctx.fillStyle = '#15803d'; ctx.setLineDash([3, 3]);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    for (const st of state.starts) {
+      if (st.ts < from || st.ts > to || (state.was !== ALL && st.w !== state.was)) continue;
+      const x = Math.round(X(st.ts)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      ctx.fillText('restart' + (state.was === ALL ? ' · ' + wasName(st.w) : ''), x + 3, pad.t + 2);
+    }
+    ctx.restore();
     ctx.strokeStyle = '#c9ced6';
     ctx.beginPath(); ctx.moveTo(pad.l + 0.5, pad.t); ctx.lineTo(pad.l + 0.5, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph + 0.5); ctx.stroke();
 
@@ -332,6 +441,7 @@
       state.sel = { t0: L.T(x0), t1: L.T(x1), m0: Math.max(0, L.M(y1)), m1: L.M(y0), top: y0 <= L.pad.t + 8 };
       pause();
       const yMax = L.yMax;
+      state.listMode = 'sel';
       state.rows = visible().filter((r) => inSel(r, yMax));
       renderList();
     } else {
@@ -372,20 +482,22 @@
     $('panel').hidden = false;
     $('listPane').hidden = false;
     const errs = rows.filter((r) => r.e).length;
-    $('listTitle').textContent = rows.length.toLocaleString() + ' requests selected' + (errs ? ' · ' + errs + ' errors' : '')
-      + (rows.length > MAX_LIST ? ' (showing ' + MAX_LIST + ')' : '');
+    const pinMode = state.listMode === 'pinned';
+    $('listTitle').textContent = rows.length.toLocaleString() + (pinMode ? ' pinned requests' : ' requests selected')
+      + (errs ? ' · ' + errs + ' errors' : '') + (rows.length > MAX_LIST ? ' (showing ' + MAX_LIST + ')' : '');
     const table = $('list');
     table.textContent = '';
     const head = el('tr');
-    const cols = ['Time'].concat(state.was === ALL ? ['WAS'] : [], ['Request', 'Status', 'Duration', 'SQL', 'Logs', '']);
+    const showWas = state.was === ALL || pinMode;
+    const cols = ['Time'].concat(showWas ? ['WAS'] : [], ['Request', 'Status', 'Duration', 'SQL', 'Logs', '']);
     cols.forEach((c) => head.appendChild(el('th', null, c)));
     table.appendChild(el('thead')).appendChild(head);
     const body = table.appendChild(el('tbody'));
     for (const r of rows.slice(0, MAX_LIST)) {
       const tr = el('tr', r.e ? 'err' : '');
       if (keyOf(r) === state.detailKey) tr.classList.add('active');
-      tr.appendChild(el('td', null, fmtTime(r.ts, true)));
-      if (state.was === ALL) {
+      tr.appendChild(el('td', null, pinMode ? fmtDateTime(r.ts) : fmtTime(r.ts, true)));
+      if (showWas) {
         const td = el('td');
         const dot = el('span', 'wdot');
         dot.style.background = state.colors[r.w] || OK;
@@ -413,7 +525,9 @@
     }
     if (!rows.length) {
       $('detail').textContent = '';
-      $('detail').appendChild(el('div', 'muted pad', 'No requests in the selected area.'));
+      $('detail').appendChild(el('div', 'muted pad', pinMode
+        ? 'No pinned requests. Open a request and press "Pin" to keep it for comparison.'
+        : 'No requests in the selected area.'));
     } else if (!state.detailKey) {
       openDetail(rows[0]);
       const first = body.querySelector('tr');
@@ -425,7 +539,7 @@
   async function openDetail(r) {
     state.detailKey = keyOf(r);
     $('panel').hidden = false;
-    if (!state.sel) $('listPane').hidden = true;
+    if (!state.sel && state.listMode !== 'pinned') $('listPane').hidden = true;
     const box = $('detail');
     box.textContent = '';
     box.appendChild(el('div', 'muted pad', 'Loading…'));
@@ -435,6 +549,7 @@
       if (res.ok) full = await res.json();
     } catch (e) { /* 아래에서 안내 */ }
     if (state.detailKey !== keyOf(r)) return; // 그새 다른 요청을 골랐다
+    state.detail = { r, full };
     renderDetail(full || Object.assign({ d: null }, r), r);
   }
 
@@ -457,6 +572,7 @@
     if (state.was === ALL) add(wasName(r.w));
     if (r.th) add('Thread ' + r.th);
     if (r.async) add('Async (partial)');
+    if (full.d) renderActions(head, r);
     if (!full.d) {
       box.appendChild(el('div', 'muted pad', 'Detail is not available for this request.'));
       return;
@@ -485,6 +601,340 @@
       buttons[id] = b;
     }
     show(pick);
+  }
+
+  // ---------------------------------------------------------------- 고정, 비교
+  const sameReq = (a, b) => a.m === b.m && a.u === b.u;
+  const reqLabel = (r) => (isBatch(r) ? '' : r.m + ' ') + r.u;
+
+  async function loadPins() {
+    try {
+      const list = await (await fetch('/api/pinned?was=*', { cache: 'no-store' })).json();
+      state.pins = new Map(list.map((r) => [keyOf(r), r]));
+    } catch (e) { /* 다음에 다시 */ }
+    $('pinnedBtn').textContent = 'Pinned (' + state.pins.size + ')';
+  }
+
+  function post(path, params) {
+    const qs = Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&');
+    return fetch(path + '?' + qs, { method: 'POST', headers: { 'X-APM': '1' }, cache: 'no-store' });
+  }
+
+  let toastTimer = null;
+  function toast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+  }
+
+  /** IntelliJ 에서 연다. 플러그인이 열린 프로젝트에서 찾는다. */
+  async function openInIde(params, what) {
+    try {
+      const res = await post('/api/open', params);
+      if (res.ok) toast('Opened in IntelliJ: ' + what);
+      else if (res.status === 404) toast('Not found in open IntelliJ projects: ' + what);
+      else toast('Could not open: ' + what);
+    } catch (e) { toast('BackendLab APM server is not reachable.'); }
+  }
+  const openMapper = (mid, res) => openInIde({ kind: 'mapper', id: mid, res: res || '' }, mid);
+  const openMethod = (c, m) => openInIde({ kind: 'method', c, m }, c.split('.').pop() + '.' + m);
+
+  function showPinned() {
+    pause();
+    state.sel = null;
+    state.listMode = 'pinned';
+    state.rows = [...state.pins.values()];
+    state.detailKey = null;
+    renderList();
+  }
+
+  function renderActions(head, r) {
+    const bar = head.appendChild(el('div', 'd-actions'));
+    const pinned = state.pins.has(keyOf(r));
+    const pin = bar.appendChild(el('button', 'btn' + (pinned ? ' on' : ''), pinned ? '📌 Pinned' : '📌 Pin'));
+    pin.title = 'Pinned requests are kept after the retention period, for before/after comparison';
+    pin.addEventListener('click', async () => {
+      const on = !state.pins.has(keyOf(r));
+      const res = await post(on ? '/api/pin' : '/api/unpin', { was: r.w, id: r.id, ts: r.ts }).catch(() => null);
+      if (!res || !res.ok) { toast('Could not ' + (on ? 'pin' : 'unpin') + ' this request.'); return; }
+      await loadPins();
+      pin.className = 'btn' + (on ? ' on' : '');
+      pin.textContent = on ? '📌 Pinned' : '📌 Pin';
+      if (state.listMode === 'pinned') { state.rows = [...state.pins.values()]; renderList(); }
+    });
+    const prev = bar.appendChild(el('button', 'btn', 'Compare with previous'));
+    prev.title = 'Compare with the previous ' + reqLabel(r);
+    prev.addEventListener('click', () => comparePrevious(r, false));
+    const run = bar.appendChild(el('button', 'btn', 'Compare with before restart'));
+    run.title = 'Compare with the last ' + reqLabel(r) + ' before this server was restarted';
+    run.addEventListener('click', () => comparePrevious(r, true));
+    const others = [...state.pins.values()].filter((p) => keyOf(p) !== keyOf(r)).sort((a, b) => b.ts - a.ts);
+    if (others.length) {
+      const base = others.find((p) => sameReq(p, r)) || others[0];
+      const cmp = bar.appendChild(el('button', 'btn', 'Compare with pinned'));
+      cmp.title = 'Compare with pinned ' + reqLabel(base) + ' (' + fmtDateTime(base.ts) + ')';
+      cmp.addEventListener('click', async () => {
+        const full = await fetchRequest(base);
+        if (!full) { toast('The pinned request could not be loaded.'); return; }
+        showCompare(Object.assign(full, { w: base.w }), r);
+      });
+    }
+  }
+
+  async function fetchRequest(r) {
+    try {
+      const res = await fetch('/api/request?was=' + encodeURIComponent(r.w) + '&id=' + encodeURIComponent(r.id) + '&ts=' + r.ts, { cache: 'no-store' });
+      return res.ok ? await res.json() : null;
+    } catch (e) { return null; }
+  }
+
+  async function comparePrevious(r, otherRun) {
+    let res = null;
+    try {
+      res = await fetch('/api/previous?was=' + encodeURIComponent(r.w) + '&id=' + encodeURIComponent(r.id) + '&ts=' + r.ts
+        + (otherRun ? '&run=1' : ''), { cache: 'no-store' });
+    } catch (e) { /* 아래 */ }
+    if (!res || !res.ok) {
+      toast(otherRun ? 'No earlier ' + reqLabel(r) + ' from before the last restart.' : 'No earlier ' + reqLabel(r) + '.');
+      return;
+    }
+    const prev = await res.json();
+    showCompare(Object.assign(prev, { w: r.w }), r);
+  }
+
+  /** a = 전(기준), b = 후. b 는 지금 상세에 띄운 요청이다. */
+  async function showCompare(a, bSummary) {
+    const key = state.detailKey;
+    const b = state.detail && state.detail.full ? state.detail.full : await fetchRequest(bSummary);
+    if (!b || state.detailKey !== key) return;
+    b.w = bSummary.w;
+    renderCompare(a, b);
+  }
+
+  function changeCell(before, after, fmt, lowerIsBetter = true) {
+    const td = el('td', 'num chg');
+    if (before == null || after == null) return td;
+    const diff = after - before;
+    if (Math.abs(diff) < 1e-9) { td.textContent = '='; td.classList.add('same'); return td; }
+    const pct = before ? Math.round((diff / before) * 100) : null;
+    td.textContent = (diff > 0 ? '+' : '−') + fmt(Math.abs(diff)) + (pct != null && isFinite(pct) ? ' (' + (pct > 0 ? '+' : '') + pct + '%)' : '');
+    const big = Math.abs(diff) >= Math.max(fmt === fmtMs ? 1 : 0.5, Math.abs(before) * 0.1);
+    if (big) td.classList.add((diff > 0) === lowerIsBetter ? 'worse' : 'better');
+    return td;
+  }
+  const fmtN = (v) => (Math.round(v * 10) / 10).toLocaleString();
+
+  function renderCompare(a, b) {
+    const box = $('detail');
+    box.textContent = '';
+    const head = box.appendChild(el('div', 'd-head'));
+    const top = head.appendChild(el('div', 'd-title'));
+    const back = top.appendChild(el('button', 'btn back', '← Back'));
+    back.addEventListener('click', () => {
+      if (state.detail) renderDetail(state.detail.full || Object.assign({ d: null }, state.detail.r), state.detail.r);
+    });
+    top.appendChild(document.createTextNode(' Compare · ' + reqLabel(b)));
+    const restarted = History_pid(a.id) !== History_pid(b.id) || a.w !== b.w;
+    const sub = head.appendChild(el('div', 'd-meta'));
+    sub.appendChild(el('span', null, restarted ? 'Before and after a restart' : 'Same server run'));
+    if (!sameReq(a, b)) sub.appendChild(el('span', 'warn-text', 'Different requests: ' + reqLabel(a) + ' vs ' + reqLabel(b)));
+
+    const da = a.d || {}, db = b.d || {};
+    const sqlA = da.sql || [], sqlB = db.sql || [], flowA = da.flow || [], flowB = db.flow || [];
+
+    const body = box.appendChild(el('div', 'tab-body'));
+    // 한 건끼리는 워밍업 등으로 흔들리므로, 실행이 다르면 각 실행의 같은 요청 전체를 중앙값·평균으로 먼저 보여준다
+    if (restarted) renderRunStats(body.appendChild(el('div')), a, b);
+    body.appendChild(el('div', 'cmp-title', 'These two requests'));
+    const t = body.appendChild(el('table', 'cmp'));
+    const hr = t.appendChild(el('thead')).appendChild(el('tr'));
+    ['', 'Before', 'After', 'Change'].forEach((c) => hr.appendChild(el('th', null, c)));
+    const tb = t.appendChild(el('tbody'));
+    const whenCell = (x) => {
+      const td = el('td', 'num');
+      const link = td.appendChild(el('a', 'link', fmtDateTime(x.ts)));
+      link.href = '#';
+      link.title = 'Open this request';
+      link.addEventListener('click', (e) => { e.preventDefault(); openDetail(x); });
+      if (state.pins.has(keyOf(x))) td.appendChild(el('span', 'badge', 'Pinned'));
+      return td;
+    };
+    const timeRow = tb.appendChild(el('tr'));
+    timeRow.appendChild(el('td', null, 'Time'));
+    timeRow.appendChild(whenCell(a));
+    timeRow.appendChild(whenCell(b));
+    timeRow.appendChild(el('td'));
+    const row = (label, va, vb, fmt, lowerIsBetter) => {
+      const tr = tb.appendChild(el('tr'));
+      tr.appendChild(el('td', null, label));
+      tr.appendChild(el('td', 'num', va == null ? '-' : fmt(va)));
+      tr.appendChild(el('td', 'num', vb == null ? '-' : fmt(vb)));
+      tr.appendChild(changeCell(va, vb, fmt, lowerIsBetter));
+    };
+    row('Duration', a.ms, b.ms, fmtMs);
+    row('SQL count', a.sc || 0, b.sc || 0, fmtN);
+    row('SQL time', a.st || 0, b.st || 0, fmtMs);
+    row('Log lines', a.lc || 0, b.lc || 0, fmtN);
+    row('Methods traced', flowA.length + (da.flowDrop || 0), flowB.length + (db.flowDrop || 0), fmtN);
+    const st = tb.appendChild(el('tr'));
+    st.appendChild(el('td', null, 'Result'));
+    const res = (x) => el('td', 'num' + (x.e ? ' err-text' : ''), (isBatch(x) ? 'batch' : 'Status ' + x.s) + (x.e ? ' · Error' : ''));
+    st.appendChild(res(a)); st.appendChild(res(b)); st.appendChild(el('td'));
+
+
+    // SQL: 같은 문장끼리 횟수와 시간을 비교한다
+    const groupSql = (list) => {
+      const m = new Map();
+      for (const s of list) {
+        const k = (s.q || '').replace(/\s+/g, ' ').trim();
+        const g = m.get(k) || { q: s.q, mid: s.mid, n: 0, ms: 0 };
+        g.n++; g.ms += s.ms;
+        m.set(k, g);
+      }
+      return m;
+    };
+    const ga = groupSql(sqlA), gb = groupSql(sqlB);
+    const keys = [...new Set([...ga.keys(), ...gb.keys()])];
+    const sqlRows = keys.map((k) => ({ k, a: ga.get(k), b: gb.get(k) }))
+      .map((x) => Object.assign(x, { diff: (x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0), dn: (x.b ? x.b.n : 0) - (x.a ? x.a.n : 0) }))
+      .sort((x, y) => (Math.abs(y.dn) > 0) - (Math.abs(x.dn) > 0) || Math.abs(y.diff) - Math.abs(x.diff));
+    body.appendChild(el('div', 'cmp-title', 'SQL (' + sqlA.length + ' → ' + sqlB.length + ')'));
+    if (!sqlRows.length) body.appendChild(el('div', 'muted', 'No SQL in either request.'));
+    else {
+      const res2 = Object.assign({}, da.res || {}, db.res || {});
+      const st2 = body.appendChild(el('table', 'cmp'));
+      const h2 = st2.appendChild(el('thead')).appendChild(el('tr'));
+      ['SQL', 'Before', 'After', 'Change'].forEach((c) => h2.appendChild(el('th', null, c)));
+      const b2 = st2.appendChild(el('tbody'));
+      for (const x of sqlRows.slice(0, 200)) {
+        const g = x.b || x.a;
+        const tr = b2.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
+        const td = tr.appendChild(el('td', 'q'));
+        if (!x.a) td.appendChild(el('span', 'badge warn', 'new'));
+        if (!x.b) td.appendChild(el('span', 'badge', 'gone'));
+        if (g.mid) td.appendChild(midLink(g.mid, res2[g.mid]));
+        const q = td.appendChild(el('code', null, g.q));
+        q.title = 'Click to expand';
+        q.addEventListener('click', () => q.classList.toggle('open'));
+        const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
+        tr.appendChild(cell(x.a));
+        tr.appendChild(cell(x.b));
+        tr.appendChild(changeCell(x.a ? x.a.ms : 0, x.b ? x.b.ms : 0, fmtMs));
+      }
+    }
+
+    // 흐름: 메서드별 호출 수와 시간
+    const groupFlow = (list) => {
+      const m = new Map();
+      for (const n of list) {
+        const k = n.c + '.' + n.m;
+        const g = m.get(k) || { c: n.c, m: n.m, n: 0, ms: 0, x: 0 };
+        g.n++; g.ms += n.ms; if (n.x) g.x++;
+        m.set(k, g);
+      }
+      return m;
+    };
+    if (flowA.length || flowB.length) {
+      const fa = groupFlow(flowA), fb = groupFlow(flowB);
+      const fk = [...new Set([...fa.keys(), ...fb.keys()])].map((k) => ({ a: fa.get(k), b: fb.get(k) }))
+        .map((x) => Object.assign(x, { diff: (x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0) }))
+        .sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
+      body.appendChild(el('div', 'cmp-title', 'Methods (' + fk.length + ')'));
+      const ft = body.appendChild(el('table', 'cmp'));
+      const h3 = ft.appendChild(el('thead')).appendChild(el('tr'));
+      ['Method', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, c)));
+      const b3 = ft.appendChild(el('tbody'));
+      for (const x of fk.slice(0, 100)) {
+        const g = x.b || x.a;
+        const tr = b3.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
+        const td = tr.appendChild(el('td', 'mname'));
+        if (!x.a) td.appendChild(el('span', 'badge warn', 'new'));
+        if (!x.b) td.appendChild(el('span', 'badge', 'gone'));
+        if ((x.b && x.b.x) && !(x.a && x.a.x)) td.appendChild(el('span', 'badge err', 'threw'));
+        td.appendChild(methodLink(g.c, g.m));
+        const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
+        tr.appendChild(cell(x.a));
+        tr.appendChild(cell(x.b));
+        tr.appendChild(changeCell(x.a ? x.a.ms : 0, x.b ? x.b.ms : 0, fmtMs));
+      }
+    }
+  }
+  const History_pid = (id) => String(id || '').split('-')[0];
+
+  async function sameInRun(x) {
+    try {
+      const res = await fetch('/api/same?was=' + encodeURIComponent(x.w) + '&id=' + encodeURIComponent(x.id) + '&ts=' + x.ts
+        + '&pids=' + History_pid(x.id), { cache: 'no-store' });
+      return res.ok ? await res.json() : null;
+    } catch (e) { return null; }
+  }
+
+  function runStats(list) {
+    const ms = list.map((r) => r.ms).sort((p, q) => p - q);
+    const n = ms.length;
+    const avg = (f) => list.reduce((acc, r) => acc + (f(r) || 0), 0) / n;
+    return {
+      n, from: Math.min(...list.map((r) => r.ts)), to: Math.max(...list.map((r) => r.ts)),
+      med: n % 2 ? ms[(n - 1) / 2] : (ms[n / 2 - 1] + ms[n / 2]) / 2,
+      avg: avg((r) => r.ms), p95: ms[Math.min(n - 1, Math.floor(n * 0.95))], max: ms[n - 1],
+      sc: avg((r) => r.sc), st: avg((r) => r.st), err: list.filter((r) => r.e).length,
+    };
+  }
+
+  async function renderRunStats(box, a, b) {
+    box.appendChild(el('div', 'muted', 'Loading run averages…'));
+    const key = state.detailKey;
+    const [la, lb] = await Promise.all([sameInRun(a), sameInRun(b)]);
+    if (state.detailKey !== key) return;
+    box.textContent = '';
+    if (!la || !lb || !la.length || !lb.length) return;
+    const A = runStats(la), B = runStats(lb);
+    box.appendChild(el('div', 'cmp-title', 'All ' + reqLabel(b) + ' in each run'));
+    const t = box.appendChild(el('table', 'cmp'));
+    const hr = t.appendChild(el('thead')).appendChild(el('tr'));
+    ['', 'Before run', 'After run', 'Change'].forEach((c) => hr.appendChild(el('th', null, c)));
+    const tb = t.appendChild(el('tbody'));
+    const span = (x) => fmtDateTime(x.from) + (x.n > 1 ? ' – ' + fmtTime(x.to, true) : '');
+    const info = tb.appendChild(el('tr'));
+    info.appendChild(el('td', null, 'Requests'));
+    info.appendChild(el('td', 'num', A.n.toLocaleString() + ' · ' + span(A)));
+    info.appendChild(el('td', 'num', B.n.toLocaleString() + ' · ' + span(B)));
+    info.appendChild(el('td'));
+    const row = (label, va, vb, fmt) => {
+      const tr = tb.appendChild(el('tr'));
+      tr.appendChild(el('td', null, label));
+      tr.appendChild(el('td', 'num', fmt(va)));
+      tr.appendChild(el('td', 'num', fmt(vb)));
+      tr.appendChild(changeCell(va, vb, fmt));
+    };
+    row('Median', A.med, B.med, fmtMs);
+    row('Average', A.avg, B.avg, fmtMs);
+    row('p95', A.p95, B.p95, fmtMs);
+    row('Max', A.max, B.max, fmtMs);
+    row('SQL count (avg)', A.sc, B.sc, fmtN);
+    row('SQL time (avg)', A.st, B.st, fmtMs);
+    row('Errors', A.err, B.err, fmtN);
+    if (A.n < 3 || B.n < 3) box.appendChild(el('div', 'hint-line', 'Few requests in a run: the numbers can be noisy.'));
+  }
+
+  function midLink(mid, res) {
+    const a = el('a', 'mid link', mid);
+    a.href = '#';
+    a.title = 'Open in IntelliJ' + (res ? ' · ' + res : '');
+    a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMapper(mid, res); });
+    return a;
+  }
+
+  function methodLink(c, m) {
+    const a = el('a', 'link');
+    a.appendChild(el('b', null, (c || '').split('.').pop()));
+    a.appendChild(document.createTextNode('.' + m));
+    a.href = '#';
+    a.title = c + '.' + m + ' · Open in IntelliJ';
+    a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMethod(c, m); });
+    return a;
   }
 
   function renderSql(body, sqls, d, r) {
@@ -521,10 +971,7 @@
       const bar = meta.appendChild(el('span', 'dbar'));
       bar.appendChild(el('i')).style.width = Math.max(1, Math.min(100, (s.ms / total) * 100)) + '%';
       meta.appendChild(el('span', null, '+' + fmtMs(s.o)));
-      if (s.mid) {
-        const m = meta.appendChild(el('span', 'mid', s.mid));
-        if (res[s.mid]) m.title = res[s.mid];
-      }
+      if (s.mid) meta.appendChild(midLink(s.mid, res[s.mid]));
       if ((groups.get(s.q) || {}).n >= N_PLUS_ONE) meta.appendChild(el('span', 'badge warn', '× ' + groups.get(s.q).n));
       if (s.p && s.p.length) {
         const copy = meta.appendChild(el('button', 'copy', 'Copy SQL with values'));
@@ -655,6 +1102,10 @@
       name.appendChild(el('b', null, shortType(n.c)));
       name.appendChild(document.createTextNode('.' + n.m));
       name.title = n.c + '.' + n.m;
+      const go = row.appendChild(el('a', 'go', '↗'));
+      go.href = '#';
+      go.title = 'Open in IntelliJ';
+      go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMethod(n.c, n.m); });
       if (k === hottest && k.self > 0) row.appendChild(el('span', 'badge warn', 'slowest'));
       if (n.xp) row.appendChild(el('span', 'xp', '↑ exception passed through'));
       row.appendChild(el('span', 'fms', fmtMs(n.ms)));
@@ -819,6 +1270,12 @@
     if (v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' s';
     return (v >= 10 ? Math.round(v) : v.toFixed(1)) + ' ms';
   }
+  function fmtDateTime(t) {
+    const d = new Date(t);
+    const today = new Date();
+    const same = d.toDateString() === today.toDateString();
+    return (same ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + fmtTime(t, true);
+  }
   function fmtTime(t, sec) {
     const d = new Date(t), p = (n) => String(n).padStart(2, '0');
     return p(d.getHours()) + ':' + p(d.getMinutes()) + (sec ? ':' + p(d.getSeconds()) : '');
@@ -847,9 +1304,18 @@
   remember('showBatch', 'apm.showBatch');
   $('search').addEventListener('input', refilter);
   $('sort').addEventListener('change', renderList);
-  $('liveBtn').addEventListener('click', resume);
-  $('closePanel').addEventListener('click', resume);
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') resume(); });
+  $('liveBtn').addEventListener('click', backToLive);
+  $('closePanel').addEventListener('click', () => (isLive() ? resume() : closePanel()));
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') (isLive() ? resume() : closePanel()); });
+  const savedPeriod = localStorage.getItem('apm.period');
+  if (savedPeriod && [...$('period').options].some((o) => o.value === savedPeriod)) $('period').value = savedPeriod;
+  $('date').hidden = $('period').value !== 'date';
+  $('reload').hidden = $('period').value === 'live';
+  $('period').addEventListener('change', periodChanged);
+  $('date').addEventListener('change', () => { if (state.was) connect(state.was); });
+  $('reload').addEventListener('click', () => { if (state.was) connect(state.was); });
+  $('pinnedBtn').addEventListener('click', showPinned);
+  loadPins();
   setInterval(draw, 200);
   setInterval(updateStats, 1000);
   setInterval(loadWas, 5000);

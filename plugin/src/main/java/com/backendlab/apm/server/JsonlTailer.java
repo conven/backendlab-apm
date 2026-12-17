@@ -29,7 +29,7 @@ public final class JsonlTailer {
         this.day = sinceDay.isAfter(today) || sinceDay.isBefore(today.minusDays(31)) ? today : sinceDay;
     }
 
-    /** 새로 완성된 요청 줄(ts >= since)을 돌려준다. */
+    /** 새로 완성된 요청 줄과 WAS 시작 줄(ts >= since)을 돌려준다. */
     public List<String> poll(long since) throws IOException {
         List<String> out = new ArrayList<>();
         while (true) {
@@ -70,7 +70,7 @@ public final class JsonlTailer {
     }
 
     private static void accept(String line, long since, List<String> out) {
-        if (!line.startsWith("{\"t\":\"req\"")) return;
+        if (!line.startsWith(History.REQ) && !line.startsWith(History.START)) return;
         int i = line.indexOf("\"ts\":");
         if (i < 0) return;
         long ts = 0;

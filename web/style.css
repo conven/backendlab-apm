@@ -151,3 +151,40 @@ main { overflow: auto; }
 .frow.xline .x { margin: 0; }
 .frow.leaf { color: #374151; }
 .frow.group .fname { color: #7a4a00; }
+
+/* ---- 4단계: 이력, 고정, 비교, IDE 열기 ---- */
+input[type=date] { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); }
+.btn { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  color: var(--text); cursor: pointer; white-space: nowrap; }
+.btn:hover { background: #f4f7fd; }
+.btn.on { background: #e8f0fe; border-color: #b6ccf5; color: #1d4ed8; }
+.legend .restart-key { color: #15803d; }
+.d-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.d-title .back { margin-right: 6px; font-weight: 400; }
+a.link { color: inherit; text-decoration: none; cursor: pointer; }
+a.link:hover { text-decoration: underline; }
+a.mid.link { color: #5b21b6; }
+.frow .go { flex: 0 0 auto; color: var(--muted); text-decoration: none; font-size: 12px; padding: 0 3px; visibility: hidden; }
+.frow:hover .go { visibility: visible; }
+.frow .go:hover { color: var(--ok); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(31,35,40,.94); color: #fff;
+  padding: 8px 14px; border-radius: 6px; font-size: 12px; z-index: 10; max-width: 80vw; word-break: break-all; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 14px; }
+.cmp th { text-align: left; font-weight: 500; color: var(--muted); padding: 5px 8px; border-bottom: 1px solid var(--line); background: #fafbfc; }
+.cmp th:not(:first-child) { text-align: right; }
+.cmp td { padding: 5px 8px; border-bottom: 1px solid #f0f2f5; vertical-align: top; }
+.cmp td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cmp td.q { max-width: 0; width: 100%; }
+.cmp td.q code { display: block; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; cursor: pointer; margin-top: 2px; }
+.cmp td.q code.open { white-space: pre-wrap; word-break: break-word; }
+.cmp td.mname { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; width: 100%; }
+.cmp td.mname .badge, .cmp td.q .badge { margin: 0 6px 0 0; }
+.cmp tr.added td { background: #fffaf0; }
+.cmp tr.removed td { color: var(--muted); }
+.chg.worse { color: #c62828; font-weight: 600; }
+.chg.better { color: #15803d; font-weight: 600; }
+.chg.same { color: var(--muted); }
+.cmp-title { font-weight: 600; margin: 4px 0 6px; }
+.warn-text { color: #9a5b00; }
+.err-text { color: var(--err); }

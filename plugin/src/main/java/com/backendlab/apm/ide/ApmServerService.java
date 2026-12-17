@@ -31,7 +31,7 @@ public final class ApmServerService implements Disposable {
         WasDirs dirs = new WasDirs(WasDirs.defaultRoot());
         dirs.cleanup(KEEP_DAYS);
         try {
-            server = ApmWebServer.start(DEFAULT_PORT, dirs.root());
+            server = ApmWebServer.start(DEFAULT_PORT, dirs.root(), new IdeOpener());
             LOG.info("BackendLab APM web server: http://localhost:" + server.port());
             return true;
         } catch (BindException e) {

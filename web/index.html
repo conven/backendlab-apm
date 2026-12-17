@@ -15,8 +15,14 @@
   <label class="field">Period
     <select id="period">
       <option value="live" selected>Live (5 min)</option>
+      <option value="10m">Last 10 min</option>
+      <option value="1h">Last 1 hour</option>
+      <option value="today">Today</option>
+      <option value="date">Pick date…</option>
     </select>
   </label>
+  <input id="date" type="date" hidden>
+  <button id="reload" class="btn" title="Reload this period" hidden>↻</button>
   <label class="field">Y max
     <select id="yMax">
       <option value="auto" selected>Auto</option>
@@ -37,6 +43,7 @@
   <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
   <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
   <div class="spacer"></div>
+  <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
   <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
 </header>
 
@@ -52,7 +59,7 @@
   <section class="chart-card">
     <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
       <button id="liveBtn" class="live-btn" hidden></button>
-      <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over">▲ above Y max</span></span>
+      <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over restart-key">┆ restart</span> <span class="over">▲ above Y max</span></span>
     </div>
     <div class="chart-wrap">
       <canvas id="chart"></canvas>
@@ -82,6 +89,7 @@
     </div>
   </section>
 </main>
+<div id="toast" class="toast" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

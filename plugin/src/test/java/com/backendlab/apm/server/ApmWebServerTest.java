@@ -131,6 +131,142 @@ class ApmWebServerTest {
         assertTrue(get("/api/request?was=w2&id=../x&ts=" + now, "localhost").contains("404"));
     }
 
+    private static String req(String id, long ts, String m, String u, String extra) {
+        return "{\"t\":\"req\",\"id\":\"" + id + "\",\"ts\":" + ts + ",\"ms\":5,\"m\":\"" + m + "\",\"u\":\"" + u + "\",\"s\":200"
+                + extra + ",\"d\":{\"sql\":[{\"q\":\"SELECT " + id + "\"}],\"log\":[]}}";
+    }
+
+    @Test
+    void historyReturnsRangeSummariesAndRestarts() throws Exception {
+        Path d = Files.createDirectories(root.resolve("h"));
+        LocalDate today = LocalDate.now();
+        long base = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + 3_600_000;
+        Files.writeString(d.resolve(today.minusDays(1) + ".jsonl"), req("1-1", base - 86_400_000, "GET", "/old", "") + "\n");
+        Files.writeString(d.resolve(today + ".jsonl"),
+                "{\"t\":\"start\",\"ts\":" + base + ",\"pid\":2,\"jvmStart\":1}\n"
+                        + req("2-1", base + 1000, "GET", "/a", "") + "\n"
+                        + req("2-2", base + 5000, "GET", "/b", "") + "\n"
+                        + req("2-3", base + 6000, "GET", "/c", "")); // 쓰는 중인 줄
+        String body = get("/api/history?was=h&from=" + (base - 90_000_000L) + "&to=" + (base + 2000), "localhost");
+        String json = body.substring(body.indexOf("\r\n\r\n") + 4);
+        assertTrue(json.contains("\"starts\":[{\"w\":\"h\",\"t\":\"start\",\"ts\":" + base), json);
+        assertTrue(json.contains("\"id\":\"1-1\"") && json.contains("\"id\":\"2-1\""), json);
+        assertFalse(json.contains("2-2") || json.contains("2-3") || json.contains("SELECT"), json); // 범위 밖, 미완성 줄, 상세
+        assertTrue(get("/api/history?was=nope&from=1&to=2", "localhost").contains("400"));
+        assertTrue(get("/api/history?was=*&from=" + base + "&to=" + (base + 10_000), "localhost").contains("\"id\":\"2-2\""));
+    }
+
+    @Test
+    void previousFindsSameUrlAndBeforeRestart() throws Exception {
+        Path d = Files.createDirectories(root.resolve("p"));
+        LocalDate today = LocalDate.now();
+        long t = System.currentTimeMillis() - 60_000;
+        if (History.day(t - 10_000).isBefore(today)) t += 20_000; // 자정 직후면 날짜가 갈리지 않게
+        Files.writeString(d.resolve(today.minusDays(2) + ".jsonl"), req("10-1", t - 2 * 86_400_000L, "GET", "/items", "") + "\n");
+        Files.writeString(d.resolve(today + ".jsonl"),
+                req("20-1", t - 5000, "GET", "/items", "") + "\n"
+                        + req("20-2", t - 4000, "POST", "/items", "") + "\n"
+                        + req("20-3", t - 3000, "GET", "/items", "") + "\n"
+                        + req("20-4", t, "GET", "/items", "") + "\n");
+        String prev = get("/api/previous?was=p&id=20-4&ts=" + t, "localhost");
+        assertTrue(prev.contains("\"id\":\"20-3\""), prev); // 같은 메서드+URL 바로 앞
+        String run = get("/api/previous?was=p&id=20-4&ts=" + t + "&run=1", "localhost");
+        assertTrue(run.contains("\"id\":\"10-1\""), run); // 다른 실행(pid)의 마지막
+        assertTrue(get("/api/previous?was=p&id=10-1&ts=" + (t - 2 * 86_400_000L), "localhost").contains("404"));
+    }
+
+    @Test
+    void sameReturnsOnlySameUrlInGivenRun() throws Exception {
+        Path d = Files.createDirectories(root.resolve("s"));
+        long t = System.currentTimeMillis() - 60_000;
+        Files.writeString(d.resolve(LocalDate.now() + ".jsonl"),
+                req("1-1", t - 9000, "GET", "/items", "") + "\n"
+                        + req("2-1", t - 5000, "GET", "/items", "") + "\n"
+                        + req("2-2", t - 4000, "GET", "/other", "") + "\n"
+                        + req("2-3", t, "GET", "/items", "") + "\n");
+        String json = body(get("/api/same?was=s&id=2-3&ts=" + t + "&pids=2", "localhost"));
+        assertTrue(json.contains("\"2-1\"") && json.contains("\"2-3\""), json);
+        assertFalse(json.contains("\"1-1\"") || json.contains("\"2-2\"") || json.contains("SELECT"), json);
+        assertTrue(body(get("/api/same?was=s&id=2-3&ts=" + t + "&pids=1", "localhost")).contains("\"1-1\""));
+        assertTrue(get("/api/same?was=s&id=2-3&ts=" + t + "&pids=x", "localhost").contains("404"));
+    }
+
+    @Test
+    void pinKeepsCopyThatSurvivesCleanup() throws Exception {
+        Path d = Files.createDirectories(root.resolve("k"));
+        LocalDate old = LocalDate.now().minusDays(10);
+        long ts = old.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + 1000;
+        Files.writeString(d.resolve(old + ".jsonl"), req("3-1", ts, "GET", "/x", "") + "\n");
+
+        assertTrue(post("/api/pin?was=k&id=3-1&ts=" + ts, true, true).contains("200 OK"));
+        assertTrue(post("/api/pin?was=k&id=3-1&ts=" + ts, true, true).contains("200 OK")); // 두 번 눌러도 한 줄
+        assertEquals(1, Files.readAllLines(d.resolve(History.PINNED)).size());
+
+        new WasDirs(root).cleanup(7);
+        assertFalse(Files.exists(d.resolve(old + ".jsonl")));
+        String detail = get("/api/request?was=k&id=3-1&ts=" + ts, "localhost");
+        assertTrue(detail.contains("\"pin\":1,\"t\":\"req\"") && detail.contains("SELECT 3-1"), detail);
+        String list = get("/api/pinned?was=*", "localhost");
+        assertTrue(list.contains("{\"w\":\"k\",\"t\":\"req\",\"id\":\"3-1\"") && !list.contains("SELECT"), list);
+
+        assertTrue(post("/api/unpin?was=k&id=3-1", true, true).contains("200 OK"));
+        assertEquals("[]", body(get("/api/pinned?was=*", "localhost")));
+    }
+
+    @Test
+    void postNeedsSameOriginAndHeader() throws Exception {
+        assertTrue(post("/api/pin?was=k&id=1-1&ts=1", false, true).contains("403"));
+        assertTrue(post("/api/pin?was=k&id=1-1&ts=1", true, false).contains("403"));
+        assertTrue(raw("POST /api/pin?was=k&id=1-1&ts=1", "localhost", "Origin: http://evil.example\r\nX-APM: 1\r\n").contains("403"));
+    }
+
+    @Test
+    void openCallsOpenerWithValidatedArguments() throws Exception {
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        ApmWebServer s2 = ApmWebServer.start(0, root, new Opener() {
+            @Override
+            public boolean openMapper(String id, String resource) {
+                calls.add("mapper " + id + " " + resource);
+                return true;
+            }
+
+            @Override
+            public boolean openMethod(String type, String method) {
+                calls.add("method " + type + " " + method);
+                return false;
+            }
+        });
+        try {
+            ApmWebServer prev = server;
+            server = s2;
+            assertTrue(post("/api/open?kind=mapper&id=sample.ItemMapper.findAll&res=sample%2FItemMapper.xml", true, true).contains("200 OK"));
+            assertTrue(post("/api/open?kind=method&c=demo.A%24B&m=run", true, true).contains("404"));
+            assertTrue(post("/api/open?kind=method&c=a%22b&m=run", true, true).contains("400"));
+            assertTrue(get("/api/open?kind=mapper&id=x.y", "localhost").contains("405") || get("/api/open?kind=mapper&id=x.y", "localhost").contains("404"));
+            server = prev;
+        } finally {
+            s2.stop();
+        }
+        assertEquals(java.util.List.of("mapper sample.ItemMapper.findAll sample/ItemMapper.xml", "method demo.A$B run"), calls);
+    }
+
+    private static String body(String response) {
+        return response.substring(response.indexOf("\r\n\r\n") + 4);
+    }
+
+    private String post(String path, boolean origin, boolean header) throws Exception {
+        return raw("POST " + path, "127.0.0.1",
+                (origin ? "Origin: http://127.0.0.1:" + server.port() + "\r\n" : "") + (header ? "X-APM: 1\r\n" : ""));
+    }
+
+    private String raw(String requestLine, String host, String headers) throws Exception {
+        try (Socket s = new Socket("127.0.0.1", server.port())) {
+            s.getOutputStream().write((requestLine + " HTTP/1.1\r\nHost: " + host + ":" + server.port() + "\r\n" + headers
+                    + "Content-Length: 0\r\nConnection: close\r\n\r\n").getBytes());
+            return new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
     private static String nextData(BufferedReader r) throws Exception {
         String line;
         while ((line = r.readLine()) != null) {

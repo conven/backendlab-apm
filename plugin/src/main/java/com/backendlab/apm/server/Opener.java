@@ -1,0 +1,25 @@
+package com.backendlab.apm.server;
+
+/** 화면에서 누른 mapper ID, 메서드를 IDE 에디터로 연다. 웹 서버는 IntelliJ API 를 모르므로 플러그인이 구현해 넘긴다. */
+public interface Opener {
+    /** @param id       MyBatis statement ID (namespace.id)
+     *  @param resource MappedStatement.getResource() 값. 없으면 null
+     *  @return 찾아서 열었으면 true */
+    boolean openMapper(String id, String resource);
+
+    /** @param type   클래스 이름 (중첩 클래스는 $ 포함)
+     *  @param method 메서드 이름 */
+    boolean openMethod(String type, String method);
+
+    Opener NONE = new Opener() {
+        @Override
+        public boolean openMapper(String id, String resource) {
+            return false;
+        }
+
+        @Override
+        public boolean openMethod(String type, String method) {
+            return false;
+        }
+    };
+}
