@@ -507,7 +507,7 @@
       }
     }
     if (!sqls.some((s) => s.p) && sqls.some((s) => s.q && s.q.includes('?'))) {
-      body.appendChild(el('div', 'hint-line', 'Bind values are off for this server (-Dbackendlab.apm.bind=false).'));
+      body.appendChild(el('div', 'hint-line', 'Bind values are off for this server.'));
     }
     if (d.sqlDrop) body.appendChild(el('div', 'banner', d.sqlDrop + ' more SQL statements were counted but not stored (limit 500).'));
     const total = Math.max(r.ms, 0.01);
@@ -603,8 +603,7 @@
   function renderFlow(body, flow, sqls, logs, d, r) {
     if (!flow.length) {
       body.appendChild(el('div', 'muted', 'No application methods were traced in this request. '
-        + 'Classes with @Controller, @Service, @Repository or @Component are traced; '
-        + 'for classes without them, add -Dbackendlab.apm.packages=com.your.package to the VM options.'));
+        + 'Classes with @Controller, @Service, @Repository or @Component are traced.'));
       return;
     }
     if (d.flowDrop) body.appendChild(el('div', 'banner', d.flowDrop + ' more method calls were counted but not stored (limit 1000).'));

@@ -12,20 +12,24 @@ import com.backendlab.apm.agent.advice.PrepareAdvice;
 import com.backendlab.apm.agent.advice.QuartzAdvice;
 import com.backendlab.apm.agent.advice.ScheduledAdvice;
 import com.backendlab.apm.agent.advice.SpringBatchAdvice;
+import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.agent.builder.AgentBuilder;
+import net.bytebuddy.dynamic.scaffold.MethodGraph;
+import net.bytebuddy.dynamic.scaffold.TypeValidation;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.description.method.MethodDescription;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.dynamic.DynamicType;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.utility.JavaModule;
 
 import java.lang.instrument.Instrumentation;
 
+import static net.bytebuddy.matcher.ElementMatchers.any;
 import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
 import static net.bytebuddy.matcher.ElementMatchers.hasSuperType;
 import static net.bytebuddy.matcher.ElementMatchers.isAbstract;
 import static net.bytebuddy.matcher.ElementMatchers.isAnnotatedWith;
+import static net.bytebuddy.matcher.ElementMatchers.isBootstrapClassLoader;
 import static net.bytebuddy.matcher.ElementMatchers.isInterface;
 import static net.bytebuddy.matcher.ElementMatchers.isSynthetic;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
@@ -74,17 +78,17 @@ public final class ApmAgent {
     private static final String SCHEDULES = "org.springframework.scheduling.annotation.Schedules";
 
     private static void install(Instrumentation inst, AgentConfig config) {
-        AgentBuilder builder = new AgentBuilder.Default()
+        // 기존 메서드 안에 코드만 넣으므로 상위 클래스 메서드 분석과 생성 클래스 검증은 필요 없다 (기동 시간)
+        ByteBuddy byteBuddy = new ByteBuddy()
+                .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                .with(TypeValidation.DISABLED);
+        AgentBuilder builder = new AgentBuilder.Default(byteBuddy)
                 // 클래스에 필드나 메서드를 추가하지 않는다 (디버그 핫스왑 유지)
                 .disableClassFormatChanges()
-                .ignore(nameStartsWith("com.backendlab.apm.")
-                        .or(nameStartsWith("net.bytebuddy."))
-                        .or(nameStartsWith("java."))
-                        .or(nameStartsWith("javax.swing."))
-                        .or(nameStartsWith("sun."))
-                        .or(nameStartsWith("com.sun."))
-                        .or(nameStartsWith("jdk."))
-                        .or(isSynthetic()))
+                // 이름으로 먼저 거르고(라이브러리), 부트스트랩 클래스는 보지 않는다
+                .ignore(new Skip()).or(isSynthetic()).or(any(), isBootstrapClassLoader())
+                // 상위 타입 정보를 클래스로더별로 캐시한다
+                .with(new TypeCache())
                 .with(new FailureListener())
                 // 요청
                 .type(named("org.apache.catalina.core.StandardHostValve"))
@@ -133,12 +137,15 @@ public final class ApmAgent {
                                     .and(takesArguments(2).or(takesArguments(3)).or(takesArguments(4)))
                                     .or(named("clearParameters").and(takesArguments(0))))));
         }
-        builder.installOn(inst);
+        // 바이트를 먼저 훑어 계측될 수 없는 클래스는 ByteBuddy 까지 보내지 않는다
+        inst.addTransformer(new QuickFilter(builder.makeRaw(), config.packages()));
     }
 
     private static AgentBuilder.Transformer advice(final Class<?> adviceClass,
                                                    final ElementMatcher<? super MethodDescription> methods) {
-        return (builder, type, loader, module, domain) -> builder.visit(Advice.to(adviceClass).on(methods));
+        // Advice 는 한 번만 만든다. 클래스마다 만들면 advice 클래스를 매번 다시 읽어 기동이 크게 느려진다
+        final AsmVisitorWrapper visitor = Advice.to(adviceClass).on(methods);
+        return (builder, type, loader, module, domain) -> builder.visit(visitor);
     }
 
     private static final class FailureListener extends AgentBuilder.Listener.Adapter {
@@ -152,10 +159,5 @@ public final class ApmAgent {
             }
         }
 
-        @Override
-        public void onTransformation(TypeDescription typeDescription, ClassLoader classLoader, JavaModule module,
-                                     boolean loaded, DynamicType dynamicType) {
-            AgentLog.info("instrumented " + typeDescription.getName());
-        }
     }
 }

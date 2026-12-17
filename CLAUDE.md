@@ -14,6 +14,7 @@ JetBrains Marketplace에 BackendLab 이름으로 공개할 예정이다.
 - 회사 코드, 실제 테이블명, 실제 SQL, 접속 정보를 저장소, 테스트, 스크린샷에 넣지 않는다.
 - 회사 프로젝트는 테스트 대상으로 실행만 한다. 파일을 수정하지 않는다.
 - 코드에 X-View, JENNIFER 같은 타사 제품명을 쓰지 않는다. 화면 용어는 "응답시간 분포도"로 한다.
+- 사용자에게 VM 옵션을 넣으라고 안내하지 않고, VM 옵션을 전제로 기능을 설계하지 않는다. 설정은 플러그인이 정해서 에이전트 인자로 넘긴다. VM 옵션(`-Dbackendlab.apm.*`)은 테스트용 내부 수단일 뿐이다.
 
 ## 차별점 (우선순위 판단 기준)
 
@@ -73,10 +74,10 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | 앱이 처리한 예외 | `DispatcherServlet.processHandlerException` | 200으로 응답해도 에러로 표시 |
 | mapper | `BaseExecutor.query`(인자 6개), `update` | `getId()`, `getResource()` |
 | SQL | `prepareStatement`, `prepareCall`, `execute*` | 커넥션 풀 래퍼 중복은 호출 깊이로 제거 |
-| 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). `-Dbackendlab.apm.bind=false` 또는 에이전트 인자 `bind=false`로 끈다. 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
+| 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). 에이전트 인자 `bind=false`로 끈다(플러그인 설정에서 넘김). 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
 | 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시 |
-| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, `-Dbackendlab.apm.flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. 어노테이션 없는 클래스는 `-Dbackendlab.apm.packages=com.a,com.b`(인자는 `packages=com.a;com.b`)로 추가. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
+| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, 에이전트 인자 `flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. 어노테이션 없는 클래스는 에이전트 인자 `packages=com.a;com.b`로 추가하며, 플러그인이 프로젝트에서 정해 넘긴다. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
 
 위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses)은 테스트로 확인했다. Spring Batch는 아직 확인 안 함.
 
@@ -86,6 +87,7 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - 요청이 끝나면 ThreadLocal을 반드시 지운다.
 - 클래스에 필드나 메서드를 추가하지 않는다. 디버그 핫스왑을 유지하기 위해서다.
 - 요청당 상한을 둔다: SQL 500건, 메서드 1,000건, 로그 1,000줄. 넘으면 건수만 센다.
+- WAS 기동을 늦추지 않는다: 라이브러리 패키지는 이름으로 먼저 건너뛰고(`Skip`, 계측 지점만 예외), 타입 정보는 클래스로더별로 캐시한다(`TypeCache`). 클래스마다 콘솔 로그를 찍지 않는다. 커넥션 풀은 건너뛰어도 드라이버가 계측되어 SQL은 한 번만 기록된다.
 
 1차 제외: 비동기 스레드, 외부 HTTP 호출, WebFlux, Tomcat 외 WAS, 운영 서버.
 
