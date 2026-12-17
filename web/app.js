@@ -104,7 +104,8 @@
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
     const now = Date.now(), from = now - WINDOW_MS;
     const pts = visible();
-    const yMax = niceMax(pts.reduce((m, r) => Math.max(m, r.ms), 0));
+    const ySel = $('yMax').value;
+    const yMax = ySel === 'auto' ? niceMax(pts.reduce((m, r) => Math.max(m, r.ms), 0)) : Number(ySel);
     const X = (t) => pad.l + ((t - from) / WINDOW_MS) * pw;
     const Y = (ms) => pad.t + ph - (Math.min(ms, yMax) / yMax) * ph;
     state.layout = { X, Y, pad, pw, ph };
@@ -129,9 +130,17 @@
     ctx.beginPath(); ctx.moveTo(pad.l + 0.5, pad.t); ctx.lineTo(pad.l + 0.5, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph + 0.5); ctx.stroke();
 
     // 점: 정상 먼저, 에러는 위에 빨갛게
+    // Y max 를 넘는 요청은 맨 위에 ▲ 로 표시한다
     const dot = (r, color) => {
       ctx.fillStyle = color;
-      ctx.beginPath(); ctx.arc(X(r.ts), Y(r.ms), 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      if (r.ms > yMax) {
+        const x = X(r.ts), y = pad.t + 1;
+        ctx.moveTo(x, y); ctx.lineTo(x - 4, y + 7); ctx.lineTo(x + 4, y + 7); ctx.closePath();
+      } else {
+        ctx.arc(X(r.ts), Y(r.ms), 3, 0, Math.PI * 2);
+      }
+      ctx.fill();
     };
     for (const r of pts) if (!r.e) dot(r, 'rgba(47,111,222,0.55)');
     for (const r of pts) if (r.e) dot(r, 'rgba(229,72,77,0.9)');
@@ -178,6 +187,10 @@
   }
 
   $('was').addEventListener('change', (e) => connect(e.target.value));
+  // 세로축 최대값은 브라우저에 기억한다
+  const savedY = localStorage.getItem('apm.yMax');
+  if (savedY && [...$('yMax').options].some((o) => o.value === savedY)) $('yMax').value = savedY;
+  $('yMax').addEventListener('change', (e) => localStorage.setItem('apm.yMax', e.target.value));
   $('errorsOnly').addEventListener('change', updateStats);
   $('search').addEventListener('input', updateStats);
   setInterval(draw, 200);
