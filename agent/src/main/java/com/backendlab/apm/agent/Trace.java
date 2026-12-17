@@ -1,0 +1,580 @@
+package com.backendlab.apm.agent;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 요청(또는 배치 실행) 하나의 기록. 스레드마다 하나이고, 끝나면 ThreadLocal 에서 반드시 지운다.
+ * 인라인된 advice 에서 호출하므로 public static 메서드만 진입점이다. 어떤 예외도 밖으로 던지지 않는다.
+ */
+public final class Trace {
+    static final int MAX_SQL = 500;
+    static final int MAX_LOG = 1000;
+    static final int MAX_STMT_MAP = 2000;
+    static final int MAX_SQL_TEXT = 4000;
+    static final int MAX_LOG_TEXT = 2000;
+    static final int MAX_URI = 2000;
+    static final int MAX_STACK_FRAMES = 40;
+    static final int N_PLUS_ONE = 5;
+    static final int MAX_PARAMS = 200;
+    static final int MAX_PARAM_TEXT = 200;
+
+    private static final ThreadLocal<Trace> CURRENT = new ThreadLocal<Trace>();
+    private static final AtomicLong SEQ = new AtomicLong();
+    private static final String[] ERROR_ATTRS = {
+            "jakarta.servlet.error.exception", "javax.servlet.error.exception"
+    };
+
+    private final long startNanos = System.nanoTime();
+    private final long startMillis = System.currentTimeMillis();
+    private int depth = 1;
+
+    private final StringBuilder sqls = new StringBuilder();
+    private int sqlCount;
+    private int sqlDropped;
+    private long sqlNanos;
+    private final Map<String, Integer> sqlRepeat = new HashMap<String, Integer>();
+    private final IdentityHashMap<Object, String> stmtSql = new IdentityHashMap<Object, String>();
+    private final IdentityHashMap<Object, ArrayList<String>> stmtParams = new IdentityHashMap<Object, ArrayList<String>>();
+    private int bindDepth;
+    private int prepDepth;
+    private int execDepth;
+
+    private final ArrayList<String> mapperStack = new ArrayList<String>();
+    private final Map<String, String> mapperRes = new LinkedHashMap<String, String>();
+
+    private final StringBuilder logs = new StringBuilder();
+    private int logCount;
+    private int logDropped;
+    private int logDepth;
+
+    private Throwable error;
+    private boolean errorHandled;
+
+    private Trace() {
+    }
+
+    // ---------------------------------------------------------------- 요청 / 배치
+
+    /** @return 시작 nanoTime, 이미 기록 중이면(중첩) 0 */
+    public static long beginRequest() {
+        return begin();
+    }
+
+    public static void endRequest(long start, Object request, Object response, Throwable thrown) {
+        Trace t = end(start);
+        if (t == null) {
+            return;
+        }
+        try {
+            t.finishRequest(request, response, thrown);
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    public static long beginBatch() {
+        return begin();
+    }
+
+    public static void endBatch(long start, String name, Throwable thrown) {
+        Trace t = end(start);
+        if (t == null) {
+            return;
+        }
+        try {
+            t.finishBatch(name, thrown);
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    /** Quartz Job: 실제 Job 클래스 이름 */
+    public static void endBatchOf(long start, Object job, Throwable thrown) {
+        if (start != 0L) {
+            endBatch(start, job == null ? "Quartz job" : "Quartz " + job.getClass().getName(), thrown);
+        } else {
+            end(0L);
+        }
+    }
+
+    /** Spring Batch AbstractJob: Job 이름 */
+    public static void endSpringBatch(long start, Object job, Throwable thrown) {
+        if (start != 0L) {
+            String name = Reflect.str(job, "getName");
+            endBatch(start, "Spring Batch " + (name != null ? name : job == null ? "job" : job.getClass().getName()), thrown);
+        } else {
+            end(0L);
+        }
+    }
+
+    private static long begin() {
+        Trace t = CURRENT.get();
+        if (t != null) {
+            t.depth++;
+            return 0L;
+        }
+        t = new Trace();
+        CURRENT.set(t);
+        return t.startNanos;
+    }
+
+    /** 가장 바깥 호출이 끝나면 ThreadLocal 을 지우고 Trace 를 돌려준다. */
+    private static Trace end(long start) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return null;
+        }
+        if (start == 0L) {
+            t.depth--;
+            return null;
+        }
+        CURRENT.remove();
+        return t;
+    }
+
+    // ---------------------------------------------------------------- 앱이 처리한 예외
+
+    /**
+     * DispatcherServlet.processHandlerException 이 끝날 때. 예외 리졸버가 처리했으면(다시 던지지 않았으면)
+     * 응답이 200 이어도 에러로 표시하고, 다시 던졌으면 처리되지 않은 에러로 둔다.
+     */
+    public static void handlerException(Object ex, Throwable rethrown) {
+        Trace t = CURRENT.get();
+        if (t != null && t.error == null && ex instanceof Throwable) {
+            t.error = (Throwable) ex;
+            t.errorHandled = rethrown == null;
+        }
+    }
+
+    // ---------------------------------------------------------------- JDBC
+
+    /** @return 가장 바깥 prepare 면 시작 nanoTime, 아니면 0 (커넥션 풀 래퍼 중복 제거) */
+    public static long prepareEnter() {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return 0L;
+        }
+        return t.prepDepth++ == 0 ? System.nanoTime() : 0L;
+    }
+
+    public static void prepareExit(long start, Object statement, Object sql, Throwable thrown) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return;
+        }
+        t.prepDepth--;
+        if (start == 0L) {
+            return;
+        }
+        try {
+            if (thrown != null) {
+                // 문법 오류 등은 prepare 에서 실패한다. execute 가 없으니 여기서 SQL 한 건으로 남긴다
+                t.addSql(sql instanceof String ? (String) sql : null, start, System.nanoTime() - start, thrown, null);
+            } else if (statement != null && sql instanceof String && t.stmtSql.size() < MAX_STMT_MAP) {
+                t.stmtSql.put(statement, (String) sql);
+            }
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    public static long executeEnter() {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return 0L;
+        }
+        return t.execDepth++ == 0 ? System.nanoTime() : 0L;
+    }
+
+    public static void executeExit(long start, Object statement, Object[] args, Throwable thrown) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return;
+        }
+        t.execDepth--;
+        if (start == 0L) {
+            return;
+        }
+        try {
+            long nanos = System.nanoTime() - start;
+            boolean direct = args != null && args.length > 0 && args[0] instanceof String;
+            String sql = direct ? (String) args[0] : t.stmtSql.get(statement);
+            t.addSql(sql, start, nanos, thrown, direct ? null : t.stmtParams.get(statement));
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    /** PreparedStatement.set* / clearParameters. 커넥션 풀 래퍼 중복을 막으려고 가장 바깥 호출만 기록한다. */
+    public static boolean bindEnter() {
+        Trace t = CURRENT.get();
+        return t != null && t.bindDepth++ == 0;
+    }
+
+    public static void bindExit(boolean outer, Object statement, String method, Object[] args) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return;
+        }
+        t.bindDepth--;
+        if (!outer || statement == null) {
+            return;
+        }
+        try {
+            if ("clearParameters".equals(method)) {
+                t.stmtParams.remove(statement);
+                return;
+            }
+            if (args == null || args.length < 2 || !(args[0] instanceof Integer)) {
+                return;
+            }
+            int index = (Integer) args[0];
+            if (index < 1 || index > MAX_PARAMS) {
+                return;
+            }
+            ArrayList<String> params = t.stmtParams.get(statement);
+            if (params == null) {
+                if (t.stmtParams.size() >= MAX_STMT_MAP) {
+                    return;
+                }
+                params = new ArrayList<String>();
+                t.stmtParams.put(statement, params);
+            }
+            while (params.size() < index) {
+                params.add(null);
+            }
+            params.set(index - 1, literal(method, args[1]));
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    /** 바인드 값을 SQL 리터럴 모양의 문자열로 바꾼다. 이진/스트림 값은 내용을 읽지 않는다. */
+    static String literal(String method, Object v) {
+        if ("setNull".equals(method) || v == null) {
+            return "NULL";
+        }
+        if (method.endsWith("Stream") || method.endsWith("Reader") || "setBytes".equals(method)
+                || method.endsWith("Blob") || method.endsWith("Clob") || v instanceof byte[]) {
+            return "(binary)";
+        }
+        if (v instanceof Number || v instanceof Boolean) {
+            return String.valueOf(v);
+        }
+        String text = String.valueOf(v);
+        if (text.length() > MAX_PARAM_TEXT) {
+            text = text.substring(0, MAX_PARAM_TEXT) + "...";
+        }
+        return "'" + text.replace("'", "''") + "'";
+    }
+
+    // ---------------------------------------------------------------- MyBatis
+
+    /** @return 스택에 넣었는지 */
+    public static boolean mapperEnter(Object mappedStatement) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return false;
+        }
+        try {
+            String id = Reflect.str(mappedStatement, "getId");
+            if (id == null) {
+                return false;
+            }
+            if (!t.mapperRes.containsKey(id) && t.mapperRes.size() < MAX_SQL) {
+                t.mapperRes.put(id, Reflect.str(mappedStatement, "getResource"));
+            }
+            t.mapperStack.add(id);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    public static void mapperExit(boolean pushed) {
+        Trace t = CURRENT.get();
+        if (pushed && t != null && !t.mapperStack.isEmpty()) {
+            t.mapperStack.remove(t.mapperStack.size() - 1);
+        }
+    }
+
+    // ---------------------------------------------------------------- 로그 (요청/배치 스레드의 로그만)
+
+    /** Logback ILoggingEvent */
+    public static void logback(Object event) {
+        Trace t = CURRENT.get();
+        if (t == null || event == null) {
+            return;
+        }
+        try {
+            Object tp = Reflect.call(event, "getThrowableProxy");
+            String x = null;
+            if (tp != null) {
+                String msg = Reflect.str(tp, "getMessage");
+                x = Reflect.str(tp, "getClassName") + (msg == null ? "" : ": " + msg);
+            }
+            t.addLog(Reflect.str(event, "getLevel"), Reflect.str(event, "getLoggerName"),
+                    Reflect.str(event, "getFormattedMessage"), x);
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    /** Log4j2 LoggerConfig.log(LogEvent, ...). 부모 LoggerConfig 로 재귀하므로 가장 바깥만 기록한다. */
+    public static void log4jEnter(Object event) {
+        Trace t = CURRENT.get();
+        if (t == null || t.logDepth++ != 0 || event == null) {
+            return;
+        }
+        try {
+            Throwable thrown = (Throwable) Reflect.call(event, "getThrown");
+            t.addLog(Reflect.str(event, "getLevel"), Reflect.str(event, "getLoggerName"),
+                    Reflect.str(Reflect.call(event, "getMessage"), "getFormattedMessage"),
+                    thrown == null ? null : thrown.toString());
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    public static void log4jExit() {
+        Trace t = CURRENT.get();
+        if (t != null) {
+            t.logDepth--;
+        }
+    }
+
+    // ---------------------------------------------------------------- 기록
+
+    private void addSql(String sql, long start, long nanos, Throwable thrown, ArrayList<String> params) {
+        sqlNanos += nanos;
+        String text = sql == null ? "(unknown SQL)" : sql.trim();
+        Integer c = sqlRepeat.get(text);
+        if (c != null || sqlRepeat.size() < MAX_SQL) {
+            sqlRepeat.put(text, c == null ? 1 : c + 1);
+        }
+        if (sqlCount >= MAX_SQL) {
+            sqlDropped++;
+            return;
+        }
+        sqlCount++;
+        if (sqls.length() > 0) {
+            sqls.append(',');
+        }
+        sqls.append("{\"o\":");
+        ms(sqls, start - startNanos);
+        sqls.append(",\"ms\":");
+        ms(sqls, nanos);
+        sqls.append(",\"q\":");
+        Json.str(sqls, cut(text, MAX_SQL_TEXT));
+        if (!mapperStack.isEmpty()) {
+            sqls.append(",\"mid\":");
+            Json.str(sqls, mapperStack.get(mapperStack.size() - 1));
+        }
+        if (params != null && !params.isEmpty()) {
+            sqls.append(",\"p\":[");
+            for (int i = 0; i < params.size(); i++) {
+                if (i > 0) {
+                    sqls.append(',');
+                }
+                String p = params.get(i);
+                if (p == null) {
+                    sqls.append("null");
+                } else {
+                    Json.str(sqls, p);
+                }
+            }
+            sqls.append(']');
+        }
+        if (thrown != null) {
+            sqls.append(",\"x\":");
+            Json.str(sqls, cut(String.valueOf(thrown), MAX_LOG_TEXT));
+        }
+        sqls.append('}');
+    }
+
+    private void addLog(String level, String logger, String msg, String x) {
+        if (logCount >= MAX_LOG) {
+            logDropped++;
+            return;
+        }
+        logCount++;
+        if (logs.length() > 0) {
+            logs.append(',');
+        }
+        logs.append("{\"o\":");
+        ms(logs, System.nanoTime() - startNanos);
+        logs.append(",\"lv\":");
+        Json.str(logs, level);
+        logs.append(",\"lg\":");
+        Json.str(logs, logger);
+        logs.append(",\"msg\":");
+        Json.str(logs, cut(msg, MAX_LOG_TEXT));
+        if (x != null) {
+            logs.append(",\"x\":");
+            Json.str(logs, cut(x, MAX_LOG_TEXT));
+        }
+        logs.append('}');
+    }
+
+    private void finishRequest(Object request, Object response, Throwable thrown) {
+        long nanos = System.nanoTime() - startNanos;
+        String method = Reflect.str(request, "getMethod");
+        String uri = Reflect.str(request, "getRequestURI");
+        String query = Reflect.str(request, "getQueryString");
+        Object st = Reflect.call(response, "getStatus");
+        int status = st instanceof Integer ? (Integer) st : 0;
+        Object async = Reflect.call(request, "isAsync");
+
+        Throwable err = error != null ? error : thrown;
+        if (err == null) {
+            for (String attr : ERROR_ATTRS) {
+                Object v = Reflect.call(request, "getAttribute", String.class, attr);
+                if (v instanceof Throwable) {
+                    err = (Throwable) v;
+                    break;
+                }
+            }
+        }
+        StringBuilder sb = head(nanos);
+        sb.append(",\"m\":");
+        Json.str(sb, method);
+        sb.append(",\"u\":");
+        Json.str(sb, cut(uri, MAX_URI));
+        if (query != null) {
+            sb.append(",\"q\":");
+            Json.str(sb, cut(query, MAX_URI));
+        }
+        sb.append(",\"s\":").append(status);
+        if (Boolean.TRUE.equals(async)) {
+            sb.append(",\"async\":1");
+        }
+        tail(sb, err, err != null || status >= 500);
+    }
+
+    private void finishBatch(String name, Throwable thrown) {
+        long nanos = System.nanoTime() - startNanos;
+        StringBuilder sb = head(nanos);
+        sb.append(",\"k\":\"batch\",\"m\":\"BATCH\",\"u\":");
+        Json.str(sb, cut(name, MAX_URI));
+        sb.append(",\"s\":0");
+        Throwable err = error != null ? error : thrown;
+        tail(sb, err, err != null);
+    }
+
+    private StringBuilder head(long nanos) {
+        StringBuilder sb = new StringBuilder(512 + sqls.length() + logs.length());
+        sb.append("{\"t\":\"req\",\"id\":\"").append(RecordWriter.pid()).append('-').append(SEQ.incrementAndGet())
+                .append("\",\"ts\":").append(startMillis)
+                .append(",\"ms\":");
+        ms(sb, nanos);
+        return sb;
+    }
+
+    /** 요약 필드 다음에 상세("d")를 마지막 필드로 붙인다. 플러그인은 목록에서 ,"d": 앞까지만 보낸다. */
+    private void tail(StringBuilder sb, Throwable err, boolean isError) {
+        if (isError) {
+            sb.append(",\"e\":1");
+        }
+        if (err != null) {
+            sb.append(",\"x\":");
+            String msg = err.getMessage();
+            Json.str(sb, cut(err.getClass().getName() + (msg == null ? "" : ": " + msg), 500));
+        }
+        sb.append(",\"th\":");
+        Json.str(sb, Thread.currentThread().getName());
+        int sqlTotal = sqlCount + sqlDropped;
+        if (sqlTotal > 0) {
+            sb.append(",\"sc\":").append(sqlTotal).append(",\"st\":");
+            ms(sb, sqlNanos);
+        }
+        int maxRepeat = 0;
+        for (Integer c : sqlRepeat.values()) {
+            maxRepeat = Math.max(maxRepeat, c);
+        }
+        if (maxRepeat >= N_PLUS_ONE) {
+            sb.append(",\"n1\":").append(maxRepeat);
+        }
+        if (logCount + logDropped > 0) {
+            sb.append(",\"lc\":").append(logCount + logDropped);
+        }
+
+        sb.append(",\"d\":{\"sql\":[").append(sqls).append(']');
+        if (sqlDropped > 0) {
+            sb.append(",\"sqlDrop\":").append(sqlDropped);
+        }
+        if (!mapperRes.isEmpty()) {
+            sb.append(",\"res\":{");
+            boolean first = true;
+            for (Map.Entry<String, String> e : mapperRes.entrySet()) {
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                Json.str(sb, e.getKey());
+                sb.append(':');
+                Json.str(sb, e.getValue());
+            }
+            sb.append('}');
+        }
+        sb.append(",\"log\":[").append(logs).append(']');
+        if (logDropped > 0) {
+            sb.append(",\"logDrop\":").append(logDropped);
+        }
+        if (err != null) {
+            sb.append(",\"err\":{\"type\":");
+            Json.str(sb, err.getClass().getName());
+            sb.append(",\"msg\":");
+            Json.str(sb, cut(err.getMessage(), MAX_LOG_TEXT));
+            if (errorHandled) {
+                sb.append(",\"handled\":1");
+            }
+            sb.append(",\"stack\":");
+            Json.str(sb, stack(err));
+            sb.append('}');
+        }
+        sb.append("}}");
+        RecordWriter.offer(sb.toString());
+    }
+
+    static String stack(Throwable err) {
+        StringBuilder sb = new StringBuilder(2048);
+        Throwable cur = err;
+        int guard = 0;
+        while (cur != null && guard++ < 5) {
+            if (cur != err) {
+                sb.append("\nCaused by: ");
+            }
+            sb.append(cur);
+            StackTraceElement[] st = cur.getStackTrace();
+            int n = Math.min(st.length, MAX_STACK_FRAMES);
+            for (int i = 0; i < n; i++) {
+                sb.append("\n\tat ").append(st[i]);
+            }
+            if (st.length > n) {
+                sb.append("\n\t... ").append(st.length - n).append(" more");
+            }
+            cur = cur.getCause() == cur ? null : cur.getCause();
+        }
+        return cut(sb.toString(), 16000);
+    }
+
+    /** nanos 를 소수 둘째 자리 ms 로 쓴다. */
+    static void ms(StringBuilder sb, long nanos) {
+        long v = Math.max(0, nanos) / 10000L;
+        sb.append(v / 100).append('.');
+        long frac = v % 100;
+        if (frac < 10) {
+            sb.append('0');
+        }
+        sb.append(frac);
+    }
+
+    static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+}

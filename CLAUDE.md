@@ -73,11 +73,12 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | 앱이 처리한 예외 | `DispatcherServlet.processHandlerException` | 200으로 응답해도 에러로 표시 |
 | mapper | `BaseExecutor.query`(인자 6개), `update` | `getId()`, `getResource()` |
 | SQL | `prepareStatement`, `prepareCall`, `execute*` | 커넥션 풀 래퍼 중복은 호출 깊이로 제거 |
-| 바인드 값 | `PreparedStatement.set*` | 기본 꺼짐 |
+| 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). `-Dbackendlab.apm.bind=false` 또는 에이전트 인자 `bind=false`로 끈다. 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
+| 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시 |
 | 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component` | getter/setter, DTO, 프록시 클래스 제외. 패키지 추가 가능 |
 
-위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그와 메서드 계측은 아직 확인 안 함.
+위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2)와 `@Scheduled`, Quartz는 테스트로 확인했다. Spring Batch와 메서드 계측은 아직 확인 안 함.
 
 필수 규칙:
 
@@ -108,7 +109,7 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - 대상: Smart Tomcat(메인 클래스 `org.apache.catalina.startup.Bootstrap`)과 Spring Boot
 - Smart Tomcat의 Run/Debug 실행기는 IntelliJ 표준 실행기를 상속하므로 주입 가능한 구조다(소스 확인, 실제 IDE 실행은 확인 안 함).
 - Gradle로 위임된 실행에는 주입되지 않을 수 있다. 확인하고 안내 문구를 둔다.
-- 설정은 application 단위로 저장한다: 사용 여부, 포트(기본 7070), 보관 기간(7일), 메서드 추적, 추가 패키지, 바인드 값 저장(기본 꺼짐)
+- 설정은 application 단위로 저장한다: 사용 여부, 포트(기본 7070), 보관 기간(7일), 메서드 추적, 추가 패키지, 바인드 값 저장(기본 켜짐)
 - 포트 변경은 IDE 재시작 없이 적용한다. 사용 중이면 다른 포트로 바꾸지 말고 알림과 설정 열기 버튼을 띄운다.
 - 에이전트 관련 설정은 다음 WAS 실행부터 적용된다고 안내한다.
 
@@ -117,14 +118,14 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - `127.0.0.1`에만 바인딩한다. `Host` 헤더를 검사하고, POST는 `Origin`도 검사한다.
 - 외부로 데이터를 보내지 않는다.
 - SQL, 로그, 예외 메시지는 화면에 넣을 때 반드시 이스케이프한다.
-- 로그와 예외 메시지에도 민감 정보가 있을 수 있음을 설정 화면과 소개글에 밝힌다.
+- 로그, 예외 메시지, SQL 바인드 값(기본 켜짐)에도 민감 정보가 있을 수 있음을 설정 화면과 소개글에 밝힌다.
 
 ## 개발 단계
 
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
 | 1 | 요청 계측, 파일 저장, 플러그인 최소판(주입 + 웹 서버), 분포도 | Smart Tomcat에서 Run과 Debug로 켜면 1초 안에 점이 찍히고 에러는 빨갛다 |
-| 2 | 클릭, 드래그, SQL, mapper, 로그, 에러 상세 | 느린 요청의 원인 SQL과 에러 로그를 화면에서 찾는다 |
+| 2 | 클릭, 드래그, SQL, mapper, 로그, 에러 상세, 배치, 바인드 값 | 느린 요청의 원인 SQL과 에러 로그를 화면에서 찾는다 |
 | 3 | 메서드 흐름 | 흐름이 보이고 디버그 핫스왑이 그대로 된다 |
 | 4 | 이력 조회, 비교, mapper XML 열기 | 수정하고 재시작한 뒤에도 전후를 비교한다 |
 | 5 | 설정 완성, 영어/한국어, 마켓 등록 준비 | Plugin Verifier 통과, 새 환경에서 설치만으로 동작 |

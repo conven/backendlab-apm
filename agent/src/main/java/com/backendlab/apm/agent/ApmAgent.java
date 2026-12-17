@@ -1,16 +1,37 @@
 package com.backendlab.apm.agent;
 
+import com.backendlab.apm.agent.advice.BindAdvice;
+import com.backendlab.apm.agent.advice.ExecuteAdvice;
+import com.backendlab.apm.agent.advice.HandledErrorAdvice;
 import com.backendlab.apm.agent.advice.HostValveAdvice;
+import com.backendlab.apm.agent.advice.Log4jAdvice;
+import com.backendlab.apm.agent.advice.LogbackAdvice;
+import com.backendlab.apm.agent.advice.MapperAdvice;
+import com.backendlab.apm.agent.advice.PrepareAdvice;
+import com.backendlab.apm.agent.advice.QuartzAdvice;
+import com.backendlab.apm.agent.advice.ScheduledAdvice;
+import com.backendlab.apm.agent.advice.SpringBatchAdvice;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.DynamicType;
+import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.utility.JavaModule;
 
 import java.lang.instrument.Instrumentation;
 
+import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
+import static net.bytebuddy.matcher.ElementMatchers.hasSuperType;
+import static net.bytebuddy.matcher.ElementMatchers.isAbstract;
+import static net.bytebuddy.matcher.ElementMatchers.isAnnotatedWith;
+import static net.bytebuddy.matcher.ElementMatchers.isInterface;
+import static net.bytebuddy.matcher.ElementMatchers.isSynthetic;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
 import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.namedOneOf;
+import static net.bytebuddy.matcher.ElementMatchers.not;
+import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 /**
@@ -39,33 +60,87 @@ public final class ApmAgent {
         try {
             AgentConfig config = AgentConfig.parse(args);
             RecordWriter.start(config);
-            install(inst);
-            AgentLog.info("started: " + config.wasDir());
+            install(inst, config.bind());
+            AgentLog.info("started: " + config.wasDir() + (config.bind() ? "" : " (bind values off)"));
         } catch (Throwable t) {
             AgentLog.error("disabled", t);
         }
     }
 
-    private static void install(Instrumentation inst) {
-        new AgentBuilder.Default()
+    private static final String SCHEDULED = "org.springframework.scheduling.annotation.Scheduled";
+    private static final String SCHEDULES = "org.springframework.scheduling.annotation.Schedules";
+
+    private static void install(Instrumentation inst, boolean bind) {
+        AgentBuilder builder = new AgentBuilder.Default()
                 // 클래스에 필드나 메서드를 추가하지 않는다 (디버그 핫스왑 유지)
                 .disableClassFormatChanges()
                 .ignore(nameStartsWith("com.backendlab.apm.")
                         .or(nameStartsWith("net.bytebuddy."))
                         .or(nameStartsWith("java."))
+                        .or(nameStartsWith("javax.swing."))
                         .or(nameStartsWith("sun."))
-                        .or(nameStartsWith("jdk.")))
+                        .or(nameStartsWith("com.sun."))
+                        .or(nameStartsWith("jdk."))
+                        .or(isSynthetic()))
                 .with(new FailureListener())
+                // 요청
                 .type(named("org.apache.catalina.core.StandardHostValve"))
-                .transform((builder, type, loader, module, domain) -> builder
-                        .visit(Advice.to(HostValveAdvice.class).on(named("invoke").and(takesArguments(2)))))
-                .installOn(inst);
+                .transform(advice(HostValveAdvice.class, named("invoke").and(takesArguments(2))))
+                // 앱이 처리한 예외
+                .type(named("org.springframework.web.servlet.DispatcherServlet"))
+                .transform(advice(HandledErrorAdvice.class, named("processHandlerException").and(takesArguments(4))))
+                // JDBC
+                .type(not(isInterface()).and(hasSuperType(named("java.sql.Connection"))))
+                .transform(advice(PrepareAdvice.class, namedOneOf("prepareStatement", "prepareCall")
+                        .and(takesArgument(0, String.class)).and(not(isAbstract()))))
+                .type(not(isInterface()).and(hasSuperType(named("java.sql.Statement"))))
+                .transform(advice(ExecuteAdvice.class, namedOneOf("execute", "executeQuery", "executeUpdate",
+                        "executeBatch", "executeLargeUpdate", "executeLargeBatch").and(not(isAbstract()))))
+                // MyBatis
+                .type(named("org.apache.ibatis.executor.BaseExecutor"))
+                .transform(advice(MapperAdvice.class, named("query").and(takesArguments(6))
+                        .or(named("update").and(takesArguments(2)))))
+                // 로그
+                .type(named("ch.qos.logback.classic.Logger"))
+                .transform(advice(LogbackAdvice.class, named("callAppenders").and(takesArguments(1))))
+                .type(named("org.apache.logging.log4j.core.config.LoggerConfig"))
+                .transform(advice(Log4jAdvice.class, named("log")
+                        .and(takesArgument(0, named("org.apache.logging.log4j.core.LogEvent")))
+                        .and(takesArguments(1).or(takesArguments(2)))))
+                // 배치
+                .type(declaresMethod(isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))))
+                .transform(advice(ScheduledAdvice.class, isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))
+                        .and(not(isAbstract()))))
+                .type(not(isInterface()).and(hasSuperType(named("org.quartz.Job"))))
+                .transform(advice(QuartzAdvice.class, named("execute").and(takesArguments(1)).and(not(isAbstract()))))
+                .type(named("org.springframework.batch.core.job.AbstractJob"))
+                .transform(advice(SpringBatchAdvice.class, named("execute").and(takesArguments(1))));
+        if (bind) {
+            // 바인드 값: 기본 켜짐. 껐으면 계측하지 않는다
+            builder = builder
+                    .type(not(isInterface()).and(hasSuperType(named("java.sql.PreparedStatement"))))
+                    .transform(advice(BindAdvice.class, not(isAbstract()).and(
+                            nameStartsWith("set").and(takesArgument(0, int.class))
+                                    .and(takesArguments(2).or(takesArguments(3)).or(takesArguments(4)))
+                                    .or(named("clearParameters").and(takesArguments(0))))));
+        }
+        builder.installOn(inst);
+    }
+
+    private static AgentBuilder.Transformer advice(final Class<?> adviceClass,
+                                                   final ElementMatcher<? super MethodDescription> methods) {
+        return (builder, type, loader, module, domain) -> builder.visit(Advice.to(adviceClass).on(methods));
     }
 
     private static final class FailureListener extends AgentBuilder.Listener.Adapter {
+        private final java.util.concurrent.atomic.AtomicInteger errors = new java.util.concurrent.atomic.AtomicInteger();
+
         @Override
         public void onError(String typeName, ClassLoader classLoader, JavaModule module, boolean loaded, Throwable throwable) {
-            AgentLog.error("instrumentation failed: " + typeName, throwable);
+            // 상위 타입을 못 찾는 클래스 등은 흔하다. 콘솔을 어지럽히지 않게 몇 건만 남긴다
+            if (errors.incrementAndGet() <= 5) {
+                AgentLog.error("instrumentation skipped: " + typeName, throwable);
+            }
         }
 
         @Override

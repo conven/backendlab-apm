@@ -5,6 +5,12 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.ibatis.io.Resources;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -12,27 +18,33 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.LocalDate;
-import java.util.List;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** -javaagent 로 에이전트를 붙인 JVM 에서 내장 Tomcat 9 요청이 파일에 기록되는지 확인한다. */
+/** Tomcat 9(javax): 요청/에러, MyBatis 3.2.8 mapper + SQL + N+1, Log4j2 로그. */
 class Tomcat9AgentTest {
     static Tomcat tomcat;
     static int port;
+    static SqlSessionFactory factory;
 
     @BeforeAll
     static void start() throws Exception {
+        factory = new SqlSessionFactoryBuilder().build(Resources.getResourceAsStream("demo/mybatis-config.xml"));
+        try (SqlSession s = factory.openSession(true)) {
+            s.getConnection().createStatement().execute(
+                    "CREATE TABLE item(id INT PRIMARY KEY, name VARCHAR(50));"
+                            + "INSERT INTO item VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f')");
+        }
         tomcat = new Tomcat();
         tomcat.setBaseDir(Files.createTempDirectory("tc9").toString());
         tomcat.setPort(0);
         Context ctx = tomcat.addContext("/app", new File(".").getAbsolutePath());
         Tomcat.addServlet(ctx, "demo", new HttpServlet() {
+            final Logger log = LogManager.getLogger("demo.web");
+
             @Override
             protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws java.io.IOException {
                 switch (String.valueOf(req.getPathInfo())) {
@@ -44,6 +56,21 @@ class Tomcat9AgentTest {
                     case "/s500":
                         resp.sendError(500);
                         return;
+                    case "/mybatis":
+                        try (SqlSession s = factory.openSession(true)) {
+                            s.selectList("demo.findAll");
+                            for (int i = 1; i <= 6; i++) s.selectOne("demo.findById", i); // N+1
+                            Map<String, Object> p = new HashMap<>();
+                            p.put("id", 1);
+                            p.put("name", "it's");
+                            s.update("demo.rename", p);
+                        }
+                        break;
+                    case "/log":
+                        log.info("hello {}", "log4j");
+                        log.error("failed", new IllegalArgumentException("bad arg"));
+                        log.debug("not enabled");
+                        break;
                     default:
                 }
                 resp.getWriter().print("ok");
@@ -69,40 +96,48 @@ class Tomcat9AgentTest {
         assertEquals(500, get("/app/s500"));
         assertEquals(404, get("/nope"));
 
-        Path dir = Path.of(System.getProperty("apm.dir"), System.getProperty("apm.name"));
-        Path file = dir.resolve(LocalDate.now() + ".jsonl");
-        List<String> reqs = List.of();
-        long deadline = System.currentTimeMillis() + 1000; // 1초 안에 기록돼야 한다
-        while (System.currentTimeMillis() < deadline) {
-            if (Files.exists(file)) {
-                reqs = Files.readAllLines(file, StandardCharsets.UTF_8).stream()
-                        .filter(l -> l.contains("\"t\":\"req\"")).collect(Collectors.toList());
-                if (reqs.size() >= 5) break;
-            }
-            Thread.sleep(50);
-        }
-        assertEquals(5, reqs.size(), String.join("\n", reqs));
-        assertTrue(Files.readString(dir.resolve("process.json")).contains("\"pid\":" + ProcessHandle.current().pid()));
-
-        String fast = find(reqs, "/app/fast");
+        String fast = Records.await("/app/fast");
         assertTrue(fast.contains("\"m\":\"GET\"") && fast.contains("\"q\":\"a=1\"") && fast.contains("\"s\":200"), fast);
         assertFalse(fast.contains("\"e\":1"), fast);
+        assertTrue(fast.endsWith(",\"d\":{\"sql\":[],\"log\":[]}}"), fast); // 상세는 마지막 필드
 
-        String slow = find(reqs, "/app/slow");
-        double ms = Double.parseDouble(slow.replaceAll(".*\"ms\":([0-9.]+).*", "$1"));
-        assertTrue(ms >= 300, slow);
+        String slow = Records.await("/app/slow");
+        assertTrue(Double.parseDouble(slow.replaceAll(".*?\"ms\":([0-9.]+).*", "$1")) >= 300, slow);
 
-        String boom = find(reqs, "/app/boom");
+        String boom = Records.await("/app/boom");
         assertTrue(boom.contains("\"e\":1") && boom.contains("\"s\":500"), boom);
         assertTrue(boom.contains("IllegalStateException: boom \\\"quoted\\\""), boom);
+        assertTrue(boom.contains("\"stack\":\"java.lang.IllegalStateException") && boom.contains("\\n\\tat "), boom);
 
-        assertTrue(find(reqs, "/app/s500").contains("\"e\":1"));
-        assertFalse(find(reqs, "/nope").contains("\"e\":1"));
+        assertTrue(Records.await("/app/s500").contains("\"e\":1"));
+        assertFalse(Records.await("/nope").contains("\"e\":1"));
+        assertTrue(Files.readString(Records.dir().resolve("process.json")).contains("\"pid\":" + ProcessHandle.current().pid()));
     }
 
-    private static String find(List<String> lines, String uri) {
-        return lines.stream().filter(l -> l.contains("\"u\":\"" + uri + "\"")).findFirst()
-                .orElseThrow(() -> new AssertionError(uri + " not in " + lines));
+    @Test
+    void recordsMyBatisMapperSqlAndNPlusOne() throws Exception {
+        assertEquals(200, get("/app/mybatis"));
+        String r = Records.await("/app/mybatis");
+        assertTrue(r.contains("\"sc\":8"), r); // findAll 1 + findById 6 + rename 1, 풀 래퍼 중복 없음
+        assertTrue(r.contains("\"n1\":6"), r);
+        assertTrue(r.contains("\"q\":\"SELECT id, name FROM item WHERE id = ?\",\"mid\":\"demo.findById\""), r);
+        assertTrue(r.contains("\"mid\":\"demo.findAll\"") && r.contains("\"mid\":\"demo.rename\""), r);
+        assertTrue(r.contains("\"res\":{\"demo.findAll\":\"demo/demo-mapper.xml\""), r);
+        // 바인드 값 (기본 켜짐): 같은 Statement 를 다시 써도 실행마다 그때 값, 문자열은 SQL 리터럴로
+        assertTrue(r.contains("\"mid\":\"demo.findById\",\"p\":[\"1\"]") && r.contains("\"mid\":\"demo.findById\",\"p\":[\"6\"]"), r);
+        assertTrue(r.contains("\"mid\":\"demo.rename\",\"p\":[\"'it''s'\",\"1\"]"), r);
+        assertFalse(r.contains("\"mid\":\"demo.findAll\",\"p\""), r);
+    }
+
+    @Test
+    void recordsLog4j2LogsOfRequestThreadOnly() throws Exception {
+        LogManager.getLogger("demo.outside").info("not in a request");
+        assertEquals(200, get("/app/log"));
+        String r = Records.await("/app/log");
+        assertTrue(r.contains("\"lc\":2"), r);
+        assertTrue(r.contains("\"lv\":\"INFO\",\"lg\":\"demo.web\",\"msg\":\"hello log4j\""), r);
+        assertTrue(r.contains("\"lv\":\"ERROR\"") && r.contains("java.lang.IllegalArgumentException: bad arg"), r);
+        assertFalse(r.contains("not enabled") || r.contains("not in a request"), r);
     }
 
     private static int get(String path) throws Exception {

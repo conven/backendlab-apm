@@ -3,6 +3,7 @@ package com.backendlab.apm.server;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -10,7 +11,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -21,6 +26,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * 127.0.0.1 에만 바인딩하는 화면/데이터 서버. IntelliJ API 에 의존하지 않는다.
@@ -87,6 +93,7 @@ public final class ApmWebServer {
             switch (path) {
                 case "/api/was" -> send(ex, 200, "application/json; charset=utf-8", wasJson(dirs.list()));
                 case "/api/stream" -> stream(ex, query(ex));
+                case "/api/request" -> request(ex, query(ex));
                 default -> serveStatic(ex, path);
             }
         } catch (IOException e) {
@@ -139,7 +146,7 @@ public final class ApmWebServer {
             for (Map.Entry<String, JsonlTailer> e : tailers.entrySet()) {
                 String prefix = "{\"w\":\"" + e.getKey() + "\","; // id 는 [\p{L}\p{N}._-] 만 허용되어 이스케이프가 필요 없다
                 for (String line : e.getValue().poll(since)) {
-                    lines.add(prefix + line.substring(1));
+                    lines.add(prefix + summary(line).substring(1));
                 }
             }
             if (!lines.isEmpty()) {
@@ -162,6 +169,41 @@ public final class ApmWebServer {
                 return;
             }
         }
+    }
+
+    /** 목록용 요약: 마지막 필드인 상세("d") 를 뺀다. 문자열 안의 따옴표는 이스케이프되므로 ,"d":{ 는 구조에서만 나온다. */
+    static String summary(String line) {
+        int i = line.indexOf(",\"d\":{");
+        return i > 0 ? line.substring(0, i) + "}" : line;
+    }
+
+    private static final Pattern REQ_ID = Pattern.compile("\\d{1,10}-\\d{1,19}");
+
+    /** 요청 하나의 상세. 기록 시각의 날짜 파일(과 다음 날)에서 찾는다. */
+    private void request(HttpExchange ex, Map<String, String> q) throws IOException {
+        Optional<Path> dir = dirs.resolve(q.get("was"));
+        String id = q.get("id");
+        long ts = parseLong(q.get("ts"));
+        if (dir.isEmpty() || id == null || !REQ_ID.matcher(id).matches() || ts <= 0) {
+            send(ex, 404, "text/plain", "Not found");
+            return;
+        }
+        String prefix = "{\"t\":\"req\",\"id\":\"" + id + "\"";
+        LocalDate day = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate();
+        for (LocalDate d : new LocalDate[]{day, day.plusDays(1)}) {
+            Path f = dir.get().resolve(d + ".jsonl");
+            if (!Files.isRegularFile(f)) continue;
+            try (BufferedReader r = Files.newBufferedReader(f, StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith(prefix)) {
+                        send(ex, 200, "application/json; charset=utf-8", line);
+                        return;
+                    }
+                }
+            }
+        }
+        send(ex, 404, "text/plain", "Not found");
     }
 
     private void serveStatic(HttpExchange ex, String path) throws IOException {

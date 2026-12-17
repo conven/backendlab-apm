@@ -34,6 +34,7 @@
   </label>
   <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
   <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
+  <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
   <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
   <div class="spacer"></div>
   <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
@@ -50,12 +51,34 @@
 
   <section class="chart-card">
     <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
-      <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">▲ above Y max</span></span>
+      <button id="liveBtn" class="live-btn" hidden></button>
+      <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over">▲ above Y max</span></span>
     </div>
     <div class="chart-wrap">
       <canvas id="chart"></canvas>
       <div id="tip" class="tip" hidden></div>
       <div id="empty" class="empty">Waiting for requests… Start Tomcat or Spring Boot from IntelliJ (Run or Debug).</div>
+    </div>
+    <div class="hint">Click a dot for details · Drag to select requests</div>
+  </section>
+
+  <section id="panel" class="panel" hidden>
+    <div id="listPane" class="list-pane" hidden>
+      <div class="pane-head">
+        <span id="listTitle"></span>
+        <label class="field">Sort
+          <select id="sort">
+            <option value="ms">Slowest first</option>
+            <option value="ts">Newest first</option>
+            <option value="sql">Most SQL time</option>
+          </select>
+        </label>
+      </div>
+      <div class="list-scroll"><table id="list" class="list"></table></div>
+    </div>
+    <div id="detailPane" class="detail-pane">
+      <div class="pane-head"><span>Request detail</span><button id="closePanel" class="close" title="Close (Esc)">✕</button></div>
+      <div id="detail" class="detail"><div class="muted pad">Select a request.</div></div>
     </div>
   </section>
 </main>

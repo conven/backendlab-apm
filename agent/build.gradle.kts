@@ -38,12 +38,13 @@ tasks.assemble { dependsOn(tasks.shadowJar) }
 
 // 내장 Tomcat 9(javax), 10(jakarta)은 같은 패키지라 테스트 클래스패스를 나눈다.
 val junitVersion = "6.1.3"
-fun registerTomcatTest(name: String, tomcat: String) {
+fun registerTomcatTest(name: String, tomcat: String, extra: List<String>, agentExtra: String = "") {
     val ss = sourceSets.create(name)
     val impl = configurations.getByName(ss.implementationConfigurationName)
     configurations.getByName(ss.runtimeOnlyConfigurationName)
     dependencies {
         impl("org.apache.tomcat.embed:tomcat-embed-core:$tomcat")
+        extra.forEach { impl(it) }
         impl(platform("org.junit:junit-bom:$junitVersion"))
         impl("org.junit.jupiter:junit-jupiter")
         add(ss.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
@@ -58,7 +59,7 @@ fun registerTomcatTest(name: String, tomcat: String) {
         dependsOn(tasks.shadowJar)
         val agentJar = tasks.shadowJar.flatMap { it.archiveFile }
         jvmArgumentProviders.add(CommandLineArgumentProvider {
-            listOf("-javaagent:${agentJar.get().asFile.absolutePath}=name=it-$name,dir=${layout.buildDirectory.get().asFile}/apm-$name")
+            listOf("-javaagent:${agentJar.get().asFile.absolutePath}=name=it-$name,dir=${layout.buildDirectory.get().asFile}/apm-$name$agentExtra")
         })
         systemProperty("apm.dir", "${layout.buildDirectory.get().asFile}/apm-$name")
         systemProperty("apm.name", "it-$name")
@@ -66,5 +67,16 @@ fun registerTomcatTest(name: String, tomcat: String) {
     }
     tasks.check { dependsOn(t) }
 }
-registerTomcatTest("tomcat9Test", "9.0.125")
-registerTomcatTest("tomcat10Test", "10.1.63")
+// Tomcat 9: MyBatis 3.2.8 + H2 + Log4j2 + 바인드 값(기본 켜짐) / Tomcat 10: HikariCP + H2 + Logback + 배치(@Scheduled, Quartz) + 바인드 값 끔
+registerTomcatTest("tomcat9Test", "9.0.125", listOf(
+    "org.mybatis:mybatis:3.2.8",
+    "com.h2database:h2:2.1.214",
+    "org.apache.logging.log4j:log4j-core:2.26.1",
+))
+registerTomcatTest("tomcat10Test", "10.1.63", listOf(
+    "com.zaxxer:HikariCP:6.3.0",
+    "com.h2database:h2:2.1.214",
+    "ch.qos.logback:logback-classic:1.5.18",
+    "org.springframework:spring-context:6.2.12",
+    "org.quartz-scheduler:quartz:2.5.2",
+), ",bind=false")

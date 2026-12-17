@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="sample.ItemMapper">
+  <select id="findAll" resultType="map">SELECT id, name, price FROM item ORDER BY id</select>
+  <select id="findById" resultType="map">SELECT id, name, price FROM item WHERE id = #{id}</select>
+  <select id="slowReport" resultType="int">SELECT COUNT(*) FROM item WHERE SLEEP(#{ms}) IS NULL</select>
+  <select id="broken" resultType="map">SELECT id, no_such_column FROM item</select>
+  <update id="touch">UPDATE item SET price = price WHERE id = #{id}</update>
+</mapper>

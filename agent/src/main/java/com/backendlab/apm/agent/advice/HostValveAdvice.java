@@ -1,6 +1,6 @@
 package com.backendlab.apm.agent.advice;
 
-import com.backendlab.apm.agent.RequestTracker;
+import com.backendlab.apm.agent.Trace;
 import net.bytebuddy.asm.Advice;
 
 /**
@@ -13,7 +13,7 @@ public final class HostValveAdvice {
 
     @Advice.OnMethodEnter(suppress = Throwable.class)
     public static long enter() {
-        return RequestTracker.enter();
+        return Trace.beginRequest();
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
@@ -21,6 +21,6 @@ public final class HostValveAdvice {
                             @Advice.Argument(0) Object request,
                             @Advice.Argument(1) Object response,
                             @Advice.Thrown Throwable thrown) {
-        RequestTracker.exit(start, request, response, thrown);
+        Trace.endRequest(start, request, response, thrown);
     }
 }

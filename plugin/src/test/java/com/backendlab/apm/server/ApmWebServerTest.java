@@ -111,6 +111,26 @@ class ApmWebServerTest {
         c.disconnect();
     }
 
+    @Test
+    void streamSendsSummaryAndRequestApiSendsDetail() throws Exception {
+        Path d = Files.createDirectories(root.resolve("w2"));
+        long now = System.currentTimeMillis();
+        String line = "{\"t\":\"req\",\"id\":\"7-42\",\"ts\":" + now + ",\"ms\":1,\"u\":\"/a,\\\"d\\\":{x\",\"sc\":1"
+                + ",\"d\":{\"sql\":[{\"q\":\"SELECT 1\"}],\"log\":[]}}";
+        Files.writeString(d.resolve(LocalDate.now() + ".jsonl"), "{\"t\":\"req\",\"id\":\"7-4\",\"ts\":" + now + "}\n" + line + "\n");
+
+        HttpURLConnection c = open("/api/stream?was=w2&since=" + (now - 1000));
+        c.setReadTimeout(5000);
+        String data = nextData(new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8)));
+        c.disconnect();
+        assertTrue(data.contains("\"u\":\"/a,\\\"d\\\":{x\",\"sc\":1}") && !data.contains("SELECT 1"), data);
+
+        String detail = get("/api/request?was=w2&id=7-42&ts=" + now, "localhost");
+        assertTrue(detail.contains("200 OK") && detail.endsWith(line), detail);
+        assertTrue(get("/api/request?was=w2&id=7-43&ts=" + now, "localhost").contains("404"));
+        assertTrue(get("/api/request?was=w2&id=../x&ts=" + now, "localhost").contains("404"));
+    }
+
     private static String nextData(BufferedReader r) throws Exception {
         String line;
         while ((line = r.readLine()) != null) {

@@ -1,0 +1,4 @@
+<Configuration status="WARN">
+  <Appenders><Console name="c" target="SYSTEM_OUT"><PatternLayout pattern="%p %c %m%n"/></Console></Appenders>
+  <Loggers><Root level="info"><AppenderRef ref="c"/></Root></Loggers>
+</Configuration>
