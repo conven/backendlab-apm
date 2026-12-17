@@ -11,7 +11,9 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -100,28 +102,46 @@ public final class ApmWebServer {
         return host.equals("127.0.0.1:" + port) || host.equals("localhost:" + port) || host.equals("[::1]:" + port);
     }
 
+    /** was=* 이면 모든 WAS 를 한 스트림으로 합친다 (브라우저 연결 수 제한 회피). */
+    static final String ALL = "*";
+    private static final long RESCAN_MILLIS = 5_000;
+
     private void stream(HttpExchange ex, Map<String, String> q) throws IOException {
-        Optional<Path> dir = dirs.resolve(q.get("was"));
-        if (dir.isEmpty()) {
+        String was = q.get("was");
+        boolean all = ALL.equals(was);
+        Optional<Path> single = all ? Optional.empty() : dirs.resolve(was);
+        if (!all && single.isEmpty()) {
             send(ex, 404, "text/plain", "Unknown WAS");
             return;
         }
-        long since;
-        try {
-            since = Long.parseLong(q.getOrDefault("since", "0"));
-        } catch (NumberFormatException e) {
-            since = 0;
-        }
+        final long since = parseLong(q.get("since"));
         ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         ex.sendResponseHeaders(200, 0);
         OutputStream out = ex.getResponseBody();
-        JsonlTailer tailer = new JsonlTailer(dir.get(), since);
+        // WAS id -> tailer. 전체 보기면 새로 생긴 WAS 폴더도 주기적으로 추가한다
+        Map<String, JsonlTailer> tailers = new LinkedHashMap<>();
+        single.ifPresent(d -> tailers.put(d.getFileName().toString(), new JsonlTailer(d, since)));
+        long lastScan = 0;
         out.write("retry: 2000\n\n".getBytes(StandardCharsets.UTF_8));
         out.flush();
         long lastWrite = System.currentTimeMillis();
         while (!stopped && !Thread.currentThread().isInterrupted()) {
-            List<String> lines = tailer.poll();
+            if (all && System.currentTimeMillis() - lastScan > RESCAN_MILLIS) {
+                for (WasDirs.Was w : dirs.list()) {
+                    if (!tailers.containsKey(w.id())) {
+                        dirs.resolve(w.id()).ifPresent(d -> tailers.put(w.id(), new JsonlTailer(d, since)));
+                    }
+                }
+                lastScan = System.currentTimeMillis();
+            }
+            List<String> lines = new ArrayList<>();
+            for (Map.Entry<String, JsonlTailer> e : tailers.entrySet()) {
+                String prefix = "{\"w\":\"" + e.getKey() + "\","; // id 는 [\p{L}\p{N}._-] 만 허용되어 이스케이프가 필요 없다
+                for (String line : e.getValue().poll(since)) {
+                    lines.add(prefix + line.substring(1));
+                }
+            }
             if (!lines.isEmpty()) {
                 for (int i = 0; i < lines.size(); i += 2000) {
                     StringBuilder sb = new StringBuilder("data: [");
@@ -191,6 +211,14 @@ public final class ApmWebServer {
             else sb.append(c);
         }
         sb.append('"');
+    }
+
+    private static long parseLong(String v) {
+        try {
+            return v == null ? 0 : Long.parseLong(v);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private static Map<String, String> query(HttpExchange ex) {

@@ -88,6 +88,29 @@ class ApmWebServerTest {
         c.disconnect();
     }
 
+    @Test
+    void allStreamMergesWasAndTagsEachLine() throws Exception {
+        long now = System.currentTimeMillis();
+        for (String w : new String[]{"a", "b"}) {
+            Path d = Files.createDirectories(root.resolve(w));
+            Files.writeString(d.resolve(LocalDate.now() + ".jsonl"),
+                    "{\"t\":\"req\",\"id\":\"" + w + "-1\",\"ts\":" + now + ",\"ms\":1}\n");
+        }
+        HttpURLConnection c = open("/api/stream?was=*&since=" + (now - 1000));
+        c.setReadTimeout(8000);
+        BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+        String data = nextData(r);
+        assertTrue(data.contains("{\"w\":\"a\",\"t\":\"req\",\"id\":\"a-1\"") && data.contains("{\"w\":\"b\","), data);
+
+        // 스트림 도중 새로 생긴 WAS 도 붙는다
+        Path d = Files.createDirectories(root.resolve("c"));
+        Files.writeString(d.resolve(LocalDate.now() + ".jsonl"),
+                "{\"t\":\"req\",\"id\":\"c-1\",\"ts\":" + System.currentTimeMillis() + ",\"ms\":1}\n");
+        data = nextData(r);
+        assertTrue(data.contains("\"w\":\"c\""), data);
+        c.disconnect();
+    }
+
     private static String nextData(BufferedReader r) throws Exception {
         String line;
         while ((line = r.readLine()) != null) {

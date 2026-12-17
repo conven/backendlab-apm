@@ -18,23 +18,22 @@ public final class JsonlTailer {
     private static final int MAX_READ = 4 * 1024 * 1024;
 
     private final Path dir;
-    private final long since;
     private LocalDate day;
     private long offset;
 
+    /** @param sinceMillis 이 시각이 속한 날짜 파일부터 읽는다 (0 이면 오늘) */
     public JsonlTailer(Path dir, long sinceMillis) {
         this.dir = dir;
-        this.since = sinceMillis;
         LocalDate sinceDay = Instant.ofEpochMilli(Math.max(0, sinceMillis)).atZone(ZoneId.systemDefault()).toLocalDate();
         LocalDate today = LocalDate.now();
         this.day = sinceDay.isAfter(today) || sinceDay.isBefore(today.minusDays(31)) ? today : sinceDay;
     }
 
     /** 새로 완성된 요청 줄(ts >= since)을 돌려준다. */
-    public List<String> poll() throws IOException {
+    public List<String> poll(long since) throws IOException {
         List<String> out = new ArrayList<>();
         while (true) {
-            readFrom(dir.resolve(day + ".jsonl"), out);
+            readFrom(dir.resolve(day + ".jsonl"), since, out);
             LocalDate today = LocalDate.now();
             if (!day.isBefore(today) || out.size() > 50_000) break;
             day = day.plusDays(1); // 지난 날짜 파일을 다 읽었으면 다음 날짜로
@@ -43,7 +42,7 @@ public final class JsonlTailer {
         return out;
     }
 
-    private void readFrom(Path file, List<String> out) throws IOException {
+    private void readFrom(Path file, long since, List<String> out) throws IOException {
         if (!Files.isRegularFile(file)) return;
         try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
             long len = raf.length();
@@ -61,7 +60,7 @@ public final class JsonlTailer {
                 int start = 0;
                 for (int i = 0; i <= last; i++) {
                     if (buf[i] == '\n') {
-                        if (i > start) accept(new String(buf, start, i - start, StandardCharsets.UTF_8), out);
+                        if (i > start) accept(new String(buf, start, i - start, StandardCharsets.UTF_8), since, out);
                         start = i + 1;
                     }
                 }
@@ -70,7 +69,7 @@ public final class JsonlTailer {
         }
     }
 
-    private void accept(String line, List<String> out) {
+    private static void accept(String line, long since, List<String> out) {
         if (!line.startsWith("{\"t\":\"req\"")) return;
         int i = line.indexOf("\"ts\":");
         if (i < 0) return;

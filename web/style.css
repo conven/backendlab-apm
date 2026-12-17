@@ -39,3 +39,6 @@ canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; }
 [hidden] { display: none !important; }
 .legend .over { margin-left: 12px; }
+.was-legend span { margin-left: 14px; white-space: nowrap; }
+.was-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: -0.5px; }
+.tip .w { color: #a5c3ff; font-weight: 600; }

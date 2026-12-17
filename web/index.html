@@ -33,6 +33,7 @@
     </select>
   </label>
   <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
+  <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
   <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
   <div class="spacer"></div>
   <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
@@ -48,8 +49,8 @@
   </section>
 
   <section class="chart-card">
-    <div class="chart-title">Response time distribution
-      <span class="legend"><i class="ok"></i>OK <i class="ng"></i>Error <span class="over">▲ above Y max</span></span>
+    <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
+      <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">▲ above Y max</span></span>
     </div>
     <div class="chart-wrap">
       <canvas id="chart"></canvas>

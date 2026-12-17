@@ -7,30 +7,66 @@
   const state = { was: null, points: [], ids: new Set(), es: null, hover: null, layout: null };
 
   // ---- WAS 목록 ----
+  const ALL = '*';
+  // 에러 빨강과 헷갈리지 않는 WAS 구분 색
+  const PALETTE = ['#2f6fde', '#0f9d8a', '#8b5cf6', '#f08c00', '#475569', '#7c8b1a', '#0891b2', '#a16207'];
+  state.wasList = [];
+  state.colors = {};
+
   async function loadWas() {
     try {
       const list = await (await fetch('/api/was', { cache: 'no-store' })).json();
+      state.wasList = list;
+      list.forEach((w) => {
+        if (!state.colors[w.id]) state.colors[w.id] = PALETTE[Object.keys(state.colors).length % PALETTE.length];
+      });
       const sel = $('was');
-      const prev = sel.value;
+      const prev = sel.value || localStorage.getItem('apm.was');
       sel.textContent = '';
+      const running = list.filter((w) => w.running).length;
+      const all = document.createElement('option');
+      all.value = ALL;
+      all.textContent = 'All WAS (' + running + ' running)';
+      sel.appendChild(all);
       for (const w of list) {
         const o = document.createElement('option');
         o.value = w.id;
         o.textContent = (w.running ? '● ' : '○ ') + w.name + (w.running ? '' : ' (stopped)');
         sel.appendChild(o);
       }
-      const keep = list.find((w) => w.id === prev);
-      const pick = keep ? prev : (list.find((w) => w.running) || list[0] || {}).id;
+      const keep = prev === ALL || list.some((w) => w.id === prev);
+      const pick = keep ? prev : running > 1 ? ALL : (list.find((w) => w.running) || list[0] || {}).id;
       if (pick) sel.value = pick;
       if (pick && pick !== state.was) connect(pick);
+      renderLegend();
     } catch (e) { /* 서버가 다시 뜰 때까지 대기 */ }
   }
+
+  function renderLegend() {
+    const el = $('wasLegend');
+    el.textContent = '';
+    $('legendOk').hidden = state.was === ALL;
+    if (state.was !== ALL) return;
+    for (const w of state.wasList) {
+      const s = document.createElement('span');
+      const i = document.createElement('i');
+      i.style.background = state.colors[w.id];
+      s.appendChild(i);
+      s.appendChild(document.createTextNode(w.name + (w.running ? '' : ' (stopped)')));
+      el.appendChild(s);
+    }
+  }
+
+  const keyOf = (r) => r.w + '/' + r.id;
+  const wasName = (id) => (state.wasList.find((w) => w.id === id) || { name: id }).name;
 
   // ---- 실시간 스트림 (SSE) ----
   function connect(was) {
     if (state.es) state.es.close();
     state.was = was;
+    localStorage.setItem('apm.was', was);
     state.points = []; state.ids.clear();
+    renderLegend();
     openStream(Date.now() - WINDOW_MS);
   }
 
@@ -42,13 +78,14 @@
       let arr;
       try { arr = JSON.parse(ev.data); } catch (e) { return; }
       for (const r of arr) {
-        if (state.ids.has(r.id)) continue;
-        state.ids.add(r.id);
+        const k = keyOf(r);
+        if (state.ids.has(k)) continue;
+        state.ids.add(k);
         state.points.push(r);
       }
       if (state.points.length > MAX_POINTS) {
         const cut = state.points.splice(0, state.points.length - MAX_POINTS);
-        cut.forEach((r) => state.ids.delete(r.id));
+        cut.forEach((r) => state.ids.delete(keyOf(r)));
       }
       updateStats();
     };
@@ -67,11 +104,18 @@
   }
 
   // ---- 필터 ----
+  // 정적 파일 확장자. .html/.do 등은 컨트롤러가 처리하는 경우가 많아 넣지 않는다
+  const STATIC_RE = /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot)$/i;
+  const isStatic = (r) => STATIC_RE.test(r.u);
+
   function visible() {
     const now = Date.now(), from = now - WINDOW_MS;
     const errOnly = $('errorsOnly').checked;
+    const showStatic = $('showStatic').checked;
     const q = $('search').value.trim().toLowerCase();
-    return state.points.filter((r) => r.ts >= from && (!errOnly || r.e) && (!q || r.u.toLowerCase().includes(q)));
+    return state.points.filter((r) => r.ts >= from && (!errOnly || r.e)
+      && (showStatic || r.e || !isStatic(r)) // 정적 파일은 기본으로 숨기되 에러는 보인다
+      && (!q || r.u.toLowerCase().includes(q)));
   }
 
   function updateStats() {
@@ -142,7 +186,10 @@
       }
       ctx.fill();
     };
-    for (const r of pts) if (!r.e) dot(r, 'rgba(47,111,222,0.55)');
+    const allMode = state.was === ALL;
+    ctx.globalAlpha = allMode ? 0.7 : 0.55;
+    for (const r of pts) if (!r.e) dot(r, allMode ? (state.colors[r.w] || '#2f6fde') : '#2f6fde');
+    ctx.globalAlpha = 1;
     for (const r of pts) if (r.e) dot(r, 'rgba(229,72,77,0.9)');
 
     if (state.hover) {
@@ -167,6 +214,7 @@
     if (!best) { tip.hidden = true; return; }
     tip.textContent = '';
     const line = (text, cls) => { const d = document.createElement('div'); d.textContent = text; if (cls) d.className = cls; tip.appendChild(d); };
+    if (state.was === ALL) line(wasName(best.w), 'w');
     line(best.m + ' ' + best.u + (best.q ? '?' + best.q : ''));
     line(fmtMs(best.ms) + ' · ' + best.s + ' · ' + fmtTime(best.ts, true));
     if (best.x) line(best.x, 'e');
@@ -192,6 +240,8 @@
   if (savedY && [...$('yMax').options].some((o) => o.value === savedY)) $('yMax').value = savedY;
   $('yMax').addEventListener('change', (e) => localStorage.setItem('apm.yMax', e.target.value));
   $('errorsOnly').addEventListener('change', updateStats);
+  $('showStatic').checked = localStorage.getItem('apm.showStatic') === '1';
+  $('showStatic').addEventListener('change', (e) => { localStorage.setItem('apm.showStatic', e.target.checked ? '1' : '0'); updateStats(); });
   $('search').addEventListener('input', updateStats);
   setInterval(draw, 200);
   setInterval(updateStats, 1000);
