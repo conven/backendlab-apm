@@ -29,6 +29,10 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.8.2</h3>
+            <ul>
+              <li>Compatibility with IntelliJ IDEA 2026.1 and later: no deprecated or internal API</li>
+            </ul>
             <h3>0.8.1</h3>
             <ul>
               <li>Plugin description: By URL / By SQL, search and stack trace links; source code and issue links</li>
@@ -75,6 +79,10 @@ intellijPlatform {
         ides {
             listOf("2024.2.6", "2024.3.7.1", "2025.1.7.2", "2025.2.6.5").forEach {
                 create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, it)
+            }
+            // 2025.3 부터 Community · Ultimate 가 한 배포판(IntelliJ IDEA)으로 합쳐짐
+            listOf("2026.3.2").forEach {
+                create(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdea, it)
             }
         }
     }

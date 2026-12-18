@@ -6,11 +6,11 @@ import com.intellij.execution.configurations.ParametersList;
 import com.intellij.execution.configurations.RunConfiguration;
 import com.intellij.execution.configurations.RunProfile;
 import com.intellij.execution.runners.JavaProgramPatcher;
-import com.intellij.ide.plugins.IdeaPluginDescriptor;
-import com.intellij.ide.plugins.PluginManagerCore;
-import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.extensions.PluginDescriptor;
+import com.intellij.ide.plugins.cl.PluginAwareClassLoader;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleManager;
 import com.intellij.openapi.project.Project;
@@ -79,7 +79,7 @@ public final class ApmProgramPatcher extends JavaProgramPatcher {
 
     /** 프로젝트의 운영 소스 루트 (테스트 제외) */
     private static List<Path> sourceRoots(Project project) {
-        return ReadAction.compute(() -> {
+        return ApplicationManager.getApplication().runReadAction((Computable<List<Path>>) () -> {
             List<Path> out = new ArrayList<>();
             if (project.isDisposed()) return out;
             for (Module m : ModuleManager.getInstance(project).getModules()) {
@@ -92,8 +92,9 @@ public final class ApmProgramPatcher extends JavaProgramPatcher {
     }
 
     static Path agentJar() {
-        IdeaPluginDescriptor d = PluginManagerCore.getPlugin(PluginId.getId(PLUGIN_ID));
-        if (d == null) return null;
+        // 이 클래스를 읽은 플러그인 클래스로더가 플러그인 정보를 안다 (PluginManager 의 조회 메서드는 내부 API)
+        if (!(ApmProgramPatcher.class.getClassLoader() instanceof PluginAwareClassLoader cl)) return null;
+        PluginDescriptor d = cl.getPluginDescriptor();
         Path p = d.getPluginPath().resolve("agent").resolve(AGENT_JAR);
         return Files.isRegularFile(p) ? p : null;
     }

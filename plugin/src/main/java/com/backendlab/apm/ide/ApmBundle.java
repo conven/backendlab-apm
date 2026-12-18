@@ -11,7 +11,7 @@ public final class ApmBundle extends DynamicBundle {
     private static final ApmBundle INSTANCE = new ApmBundle();
 
     private ApmBundle() {
-        super(PATH);
+        super(ApmBundle.class, PATH);
     }
 
     public static @Nls String message(@NotNull @PropertyKey(resourceBundle = PATH) String key, Object @NotNull ... params) {

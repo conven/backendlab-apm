@@ -3,7 +3,7 @@ package com.backendlab.apm.ide;
 import com.backendlab.apm.server.Opener;
 import com.intellij.ide.impl.ProjectUtil;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
@@ -80,7 +80,7 @@ final class IdeOpener implements Opener {
     private static Target find(Finder f) {
         for (Project p : ProjectManager.getInstance().getOpenProjects()) {
             if (p.isDisposed() || DumbService.isDumb(p)) continue; // 인덱싱 중이면 찾지 않는다
-            Target t = ReadAction.compute(() -> {
+            Target t = ApplicationManager.getApplication().runReadAction((Computable<Target>) () -> {
                 try {
                     return f.find(p);
                 } catch (IOException e) {
