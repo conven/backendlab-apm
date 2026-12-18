@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BackendLab APM</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -48,7 +49,6 @@
     <option value="en">English</option>
     <option value="ko">한국어</option>
   </select>
-  <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></div>
 </header>
 
 <main>
@@ -58,10 +58,12 @@
     <div><span class="k">Avg</span><span id="stAvg" class="v">-</span></div>
     <div><span class="k">p95</span><span id="stP95" class="v">-</span></div>
     <div><span class="k">Max</span><span id="stMax" class="v">-</span></div>
+    <span id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></span>
   </section>
 
   <section class="chart-card">
     <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
+      <button id="fitBtn" class="btn fit-btn" title="Zoom the time axis to where the requests are" hidden>Fit to data</button>
       <button id="liveBtn" class="live-btn" hidden></button>
       <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over restart-key">┆ restart</span> <span class="over">▲ above Y max</span></span>
       <span class="win-btns" data-pane="chart"></span>
@@ -84,8 +86,10 @@
             <option value="ms">Slowest first</option>
             <option value="ts">Newest first</option>
             <option value="sql">Most SQL time</option>
+            <option value="total">Most total time</option>
           </select>
         </label>
+        <button id="groupBtn" class="btn" title="Group the selected requests by URL">By URL</button>
         <span class="win-btns" data-pane="list"></span>
       </div>
       <div class="list-scroll"><table id="list" class="list"></table></div>

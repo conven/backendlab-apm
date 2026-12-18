@@ -82,10 +82,13 @@ final class FlowMatchers {
         return url != null && libraryLocation(url.toString());
     }
 
-    /** jar/zip 이면 라이브러리. 단 war/jar 안의 WEB-INF/classes, BOOT-INF/classes 는 프로젝트 클래스다 */
+    /**
+     * jar/zip 이면 라이브러리. 단 war/jar 안의 WEB-INF/classes, BOOT-INF/classes 는 프로젝트 클래스다.
+     * Spring Boot 3.2+ fat jar 는 jar:nested:/app.jar/!BOOT-INF/classes/!/ 처럼 앞에 '/' 대신 '!' 가 온다.
+     */
     static boolean libraryLocation(String location) {
         String s = location.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
-        if (s.contains("/web-inf/classes") || s.contains("/boot-inf/classes")) {
+        if (s.contains("web-inf/classes") || s.contains("boot-inf/classes")) {
             return false;
         }
         return s.endsWith(".jar") || s.endsWith(".zip") || s.contains(".jar!") || s.contains(".zip!")

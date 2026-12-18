@@ -46,7 +46,10 @@
     drag: null,       // 드래그 중 화면 좌표
     rows: [],         // 목록에 보이는 요청
     listMode: 'sel',  // 'sel' 드래그 선택 | 'pinned' 고정 목록
+    group: false,     // 목록을 URL별 요약으로 본다
+    only: null,       // URL별 요약에서 고른 URL 하나만 본다 (그룹 키)
     detailKey: null,
+    fit: false,       // 이력 보기에서 가로축을 요청이 있는 구간에 맞춘다
     detail: null,     // 상세에 띄운 요청 { r, full }
     range: null,      // 이력 보기: { from, to }. null 이면 실시간
     starts: [],       // WAS 시작(재시작) 기록 { w, ts, pid }
@@ -233,6 +236,8 @@
       $('stP95').textContent = fmtMs(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))]);
       $('stMax').textContent = fmtMs(ms[ms.length - 1]);
     }
+    $('fitBtn').hidden = isLive();
+    $('fitBtn').classList.toggle('on', state.fit);
     const btn = $('liveBtn');
     if (!isLive()) {
       btn.textContent = i18n('Back to live');
@@ -309,7 +314,7 @@
       // 이력은 점이 많을 수 있어 바뀐 것이 있을 때만 다시 그린다
       const d = state.drag, s = state.sel;
       const sig = [w, h, dpr, state.points.length, state.starts.length, $('yMax').value, $('errorsOnly').checked,
-        $('showStatic').checked, $('showBatch').checked, $('search').value, state.hover && keyOf(state.hover), state.detailKey,
+        $('showStatic').checked, $('showBatch').checked, $('search').value, state.detailKey, state.fit,
         d && d.moved, s && [s.t0, s.t1, s.m0, s.m1, s.top].join()].join('|');
       if (sig === state.drawSig) return;
       state.drawSig = sig;
@@ -320,15 +325,23 @@
 
     const pad = { l: 62, r: 14, t: 10, b: 28 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    const { from, to } = win(), now = to, span = Math.max(1, to - from);
+    let { from, to } = win();
     const pts = visible();
+    if (state.fit && !isLive() && pts.length) {
+      // 요청이 있는 구간만 보이게 좁힌다. 양옆에 3% 여유, 최소 1분
+      let lo = Infinity, hi = -Infinity;
+      for (const r of pts) { if (r.ts < lo) lo = r.ts; if (r.ts > hi) hi = r.ts; }
+      const extra = Math.max(60e3 - (hi - lo), 0) / 2, m = (hi - lo) * 0.03 + extra;
+      from = Math.max(from, lo - m); to = Math.min(to, hi + m);
+    }
+    const now = to, span = Math.max(1, to - from);
     const ySel = $('yMax').value;
     const yMax = ySel === 'auto' ? niceMax(pts.reduce((m, r) => Math.max(m, r.ms), 0)) : Number(ySel);
     const X = (t) => pad.l + ((t - from) / span) * pw;
     const Y = (ms) => pad.t + ph - (Math.min(ms, yMax) / yMax) * ph;
     const T = (x) => from + ((x - pad.l) / pw) * span;
     const M = (y) => ((pad.t + ph - y) / ph) * yMax;
-    state.layout = { X, Y, T, M, pad, pw, ph, yMax };
+    state.layout = { X, Y, T, M, pad, pw, ph, yMax, pts };
 
     // 축과 눈금
     ctx.font = '11px -apple-system, Segoe UI, sans-serif';
@@ -419,8 +432,8 @@
       ctx.beginPath(); ctx.arc(X(r.ts), r.ms > yMax ? pad.t + 5 : Y(r.ms), rad, 0, Math.PI * 2); ctx.stroke();
     };
     ring(state.points.find((r) => keyOf(r) === state.detailKey), '#1f2328', 7);
-    ring(state.hover, '#1f2328', 5.5);
     ctx.lineWidth = 1;
+    placeHover(); // 마우스 표시는 HTML 링으로 바로 따라간다. 축이 움직였으면 위치만 맞춘다
     $('empty').hidden = pts.length > 0;
   }
 
@@ -429,7 +442,7 @@
     const L = state.layout;
     if (!L) return null;
     let best = null, bd = 64;
-    for (const r of visible()) {
+    for (const r of L.pts) { // 마지막으로 그린 점들. 마우스를 움직일 때마다 다시 거르지 않는다
       const y = r.ms > L.yMax ? L.pad.t + 5 : L.Y(r.ms);
       const dx = L.X(r.ts) - mx, dy = y - my, d = dx * dx + dy * dy;
       if (d < bd || (d === bd && r.e)) { bd = d; best = r; }
@@ -453,6 +466,17 @@
     selBox.hidden = false;
   }
 
+  // 마우스가 올라간 점 표시도 같은 이유로 HTML 링을 쓴다
+  const hoverRing = canvas.parentElement.appendChild(el('div', 'hover-ring'));
+  hoverRing.hidden = true;
+  function placeHover() {
+    const L = state.layout, r = state.hover;
+    if (!L || !r || state.drag) { hoverRing.hidden = true; return; }
+    hoverRing.style.left = L.X(r.ts) + 'px';
+    hoverRing.style.top = (r.ms > L.yMax ? L.pad.t + 5 : L.Y(r.ms)) + 'px';
+    hoverRing.hidden = false;
+  }
+
   canvas.addEventListener('mousedown', (ev) => {
     if (ev.button !== 0) return;
     const [x, y] = localPos(ev);
@@ -468,7 +492,7 @@
     d.x1 = Math.max(0, Math.min(x, canvas.clientWidth)); d.y1 = Math.max(0, Math.min(y, canvas.clientHeight));
     if (!d.moved && Math.abs(x - d.x0) + Math.abs(y - d.y0) > 5) {
       d.moved = true;
-      tip.hidden = true; state.hover = null;
+      tip.hidden = true; state.hover = null; placeHover();
       draw(); // 이전 선택 네모와 마우스 표시를 바로 지운다
     }
     if (d.moved) showSelBox(d);
@@ -488,6 +512,7 @@
       pause();
       const yMax = L.yMax;
       state.listMode = 'sel';
+      state.only = null;
       state.rows = visible().filter((r) => inSel(r, yMax));
       draw(); // 확정한 네모를 바로 그린다(다음 주기를 기다리지 않는다)
       renderList();
@@ -505,6 +530,7 @@
     const [mx, my, rect] = localPos(ev);
     const best = nearest(mx, my);
     state.hover = best;
+    placeHover();
     canvas.style.cursor = best ? 'pointer' : 'crosshair';
     if (!best) { tip.hidden = true; return; }
     tip.textContent = '';
@@ -519,23 +545,57 @@
     const ty = my + 14 + tip.offsetHeight > rect.height ? my - tip.offsetHeight - 10 : my + 14;
     tip.style.left = tx + 'px'; tip.style.top = ty + 'px';
   });
-  canvas.addEventListener('mouseleave', () => { state.hover = null; tip.hidden = true; });
+  canvas.addEventListener('mouseleave', () => { state.hover = null; tip.hidden = true; placeHover(); });
 
   // ---------------------------------------------------------------- 요청 목록
+  /** URL별 요약의 묶음 키: WAS 전체 보기면 WAS 도 나눈다. 쿼리 문자열은 뺀다 */
+  function groupKey(r) {
+    return (state.was === ALL || state.listMode === 'pinned' ? r.w + '\u0000' : '') + (isBatch(r) ? '' : r.m + ' ') + r.u;
+  }
+
+  function groupStats(rows) {
+    const m = new Map();
+    for (const r of rows) {
+      const k = groupKey(r);
+      let g = m.get(k);
+      if (!g) { g = { k, r, ms: [], err: 0, sc: 0, st: 0, n1: 0, last: 0 }; m.set(k, g); }
+      g.ms.push(r.ms);
+      if (r.e) g.err++;
+      g.sc += r.sc || 0; g.st += r.st || 0;
+      if (r.n1) g.n1++;
+      if (r.ts > g.last) g.last = r.ts;
+    }
+    return [...m.values()].map((g) => {
+      const ms = g.ms.sort((p, q) => p - q), n = ms.length;
+      const total = ms.reduce((acc, v) => acc + v, 0);
+      return Object.assign(g, { n, total, avg: total / n, p95: ms[Math.min(n - 1, Math.floor(n * 0.95))], max: ms[n - 1] });
+    });
+  }
+
   function renderList() {
     const sort = $('sort').value;
-    const rows = state.rows.slice().sort((a, b) =>
-      sort === 'ts' ? b.ts - a.ts : sort === 'sql' ? (b.st || 0) - (a.st || 0) : b.ms - a.ms);
+    const pinMode = state.listMode === 'pinned';
+    const showWas = state.was === ALL || pinMode;
     $('panel').hidden = false;
     $('listPane').hidden = false;
+    $('groupBtn').classList.toggle('on', state.group);
+    if (state.group) { renderGroups(sort, showWas); return; }
+    const all = state.only ? state.rows.filter((r) => groupKey(r) === state.only) : state.rows;
+    const rows = all.slice().sort((a, b) =>
+      sort === 'ts' ? b.ts - a.ts : sort === 'sql' ? (b.st || 0) - (a.st || 0) : b.ms - a.ms);
     const errs = rows.filter((r) => r.e).length;
-    const pinMode = state.listMode === 'pinned';
-    $('listTitle').textContent = i18n(pinMode ? '{n} pinned requests' : '{n} requests selected', { n: rows.length.toLocaleString() })
-      + (errs ? ' · ' + i18n('{n} errors', { n: errs }) : '') + (rows.length > MAX_LIST ? ' ' + i18n('(showing {n})', { n: MAX_LIST }) : '');
+    const title = $('listTitle');
+    title.textContent = '';
+    if (state.only) {
+      const back = title.appendChild(el('button', 'btn back', '← ' + i18n('By URL')));
+      back.addEventListener('click', () => { state.only = null; state.group = true; renderList(); });
+      title.appendChild(document.createTextNode(' '));
+    }
+    title.appendChild(document.createTextNode(i18n(pinMode ? '{n} pinned requests' : '{n} requests selected', { n: rows.length.toLocaleString() })
+      + (errs ? ' · ' + i18n('{n} errors', { n: errs }) : '') + (rows.length > MAX_LIST ? ' ' + i18n('(showing {n})', { n: MAX_LIST }) : '')));
     const table = $('list');
     table.textContent = '';
     const head = el('tr');
-    const showWas = state.was === ALL || pinMode;
     const cols = ['Time'].concat(showWas ? ['WAS'] : [], ['Request', 'Status', 'Duration', 'SQL', 'Logs', '']).map((c) => i18n(c));
     cols.forEach((c) => head.appendChild(el('th', null, c)));
     table.appendChild(el('thead')).appendChild(head);
@@ -579,6 +639,57 @@
       openDetail(rows[0]);
       const first = body.querySelector('tr');
       if (first) first.classList.add('active');
+    }
+  }
+
+  /** 고른 요청을 URL별로 묶어 건수·시간·SQL 을 본다. 줄을 누르면 그 URL 의 요청 목록으로 간다 */
+  function renderGroups(sort, showWas) {
+    const groups = groupStats(state.rows).sort((a, b) =>
+      sort === 'ts' ? b.last - a.last : sort === 'sql' ? b.st - a.st : sort === 'total' ? b.total - a.total : b.p95 - a.p95);
+    const errs = groups.reduce((acc, g) => acc + g.err, 0);
+    $('listTitle').textContent = i18n('{n} URLs', { n: groups.length.toLocaleString() }) + ' · '
+      + i18n('{n} requests', { n: state.rows.length.toLocaleString() }) + (errs ? ' · ' + i18n('{n} errors', { n: errs }) : '');
+    const table = $('list');
+    table.textContent = '';
+    const head = el('tr');
+    const cols = (showWas ? ['WAS'] : []).concat(['Request', 'Count', 'Errors', 'Avg', 'p95', 'Max', 'Total', 'SQL (avg)', '']);
+    cols.forEach((c) => {
+      const th = el('th', null, i18n(c));
+      if (c === 'Total') th.title = i18n('Count × average: where the time went');
+      head.appendChild(th);
+    });
+    table.appendChild(el('thead')).appendChild(head);
+    const body = table.appendChild(el('tbody'));
+    for (const g of groups.slice(0, MAX_LIST)) {
+      const r = g.r;
+      const tr = el('tr', g.err ? 'err' : '');
+      if (showWas) {
+        const td = el('td');
+        const dot = el('span', 'wdot');
+        dot.style.background = state.colors[r.w] || OK;
+        td.appendChild(dot);
+        td.appendChild(document.createTextNode(wasName(r.w)));
+        tr.appendChild(td);
+      }
+      const url = el('td', 'url', (isBatch(r) ? '' : r.m + ' ') + r.u);
+      url.title = url.textContent;
+      tr.appendChild(url);
+      tr.appendChild(el('td', 'num', g.n.toLocaleString()));
+      tr.appendChild(el('td', 'num' + (g.err ? ' err-text' : ''), g.err ? g.err.toLocaleString() : ''));
+      tr.appendChild(el('td', 'num', fmtMs(g.avg)));
+      tr.appendChild(el('td', 'num', fmtMs(g.p95)));
+      tr.appendChild(el('td', 'num', fmtMs(g.max)));
+      tr.appendChild(el('td', 'num', fmtMs(g.total)));
+      tr.appendChild(el('td', 'num', g.sc ? (Math.round((g.sc / g.n) * 10) / 10) + ' · ' + fmtMs(g.st / g.n) : ''));
+      const flags = el('td');
+      if (g.n1) {
+        const b = flags.appendChild(el('span', 'badge warn', 'N+1'));
+        b.title = i18n('{n} requests with N+1 suspected', { n: g.n1 });
+      }
+      tr.appendChild(flags);
+      tr.title = i18n('Show these requests');
+      tr.addEventListener('click', () => { state.only = g.k; state.group = false; renderList(); });
+      body.appendChild(tr);
     }
   }
 
@@ -692,6 +803,7 @@
     pause();
     state.sel = null;
     state.listMode = 'pinned';
+    state.only = null;
     state.rows = [...state.pins.values()];
     state.detailKey = null;
     renderList();
@@ -946,7 +1058,14 @@
     if (state.detailKey !== key) return;
     box.textContent = '';
     if (!la || !lb || !la.length || !lb.length) return;
-    const A = runStats(la), B = runStats(lb);
+    // 실행 직후 첫 요청은 클래스 로딩·JIT·커넥션 풀 준비로 느리다. 3건 이상이면 빼고 센다
+    const warm = (list) => {
+      if (list.length < 3) return { list, cut: 0 };
+      const first = list.reduce((m, r) => (r.ts < m.ts ? r : m), list[0]);
+      return { list: list.filter((r) => r !== first), cut: 1 };
+    };
+    const wa = warm(la), wb = warm(lb);
+    const A = runStats(wa.list), B = runStats(wb.list);
     box.appendChild(el('div', 'cmp-title', i18n('All {r} in each run', { r: reqLabel(b) })));
     const t = box.appendChild(el('table', 'cmp'));
     const hr = t.appendChild(el('thead')).appendChild(el('tr'));
@@ -972,6 +1091,7 @@
     row('SQL count (avg)', A.sc, B.sc, fmtN);
     row('SQL time (avg)', A.st, B.st, fmtMs);
     row('Errors', A.err, B.err, fmtN);
+    if (wa.cut || wb.cut) box.appendChild(el('div', 'hint-line', i18n('The first request of each run is left out: it is slow from class loading and JIT warm-up.')));
     if (A.n < 3 || B.n < 3) box.appendChild(el('div', 'hint-line', i18n('Few requests in a run: the numbers can be noisy.')));
   }
 
@@ -1475,7 +1595,14 @@
   remember('showBatch', 'apm.showBatch');
   $('search').addEventListener('input', refilter);
   $('sort').addEventListener('change', renderList);
+  $('groupBtn').addEventListener('click', () => { state.group = !state.group; state.only = null; renderList(); });
   $('liveBtn').addEventListener('click', backToLive);
+  $('fitBtn').addEventListener('click', () => {
+    state.fit = !state.fit;
+    state.sel = null; // 축이 바뀌면 이전 선택 네모가 어긋난다
+    $('fitBtn').classList.toggle('on', state.fit);
+    draw();
+  });
   $('closePanel').addEventListener('click', () => (isLive() ? resume() : closePanel()));
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') (isLive() ? resume() : closePanel()); });
   const savedPeriod = localStorage.getItem('apm.period');

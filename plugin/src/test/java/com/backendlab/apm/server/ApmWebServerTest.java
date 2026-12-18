@@ -41,6 +41,8 @@ class ApmWebServerTest {
                 "{\"name\":\"my-tomcat\",\"pid\":" + ProcessHandle.current().pid() + ",\"startedAt\":"
                         + ProcessHandle.current().info().startInstant().get().toEpochMilli() + "}\n");
         assertTrue(get("/", "localhost").contains("BackendLab"));
+        String icon = get("/favicon.svg", "localhost");
+        assertTrue(icon.contains("image/svg+xml") && icon.contains("<svg"), icon);
         String json = get("/api/was", "127.0.0.1");
         assertTrue(json.contains("\"id\":\"my-tomcat\"") && json.contains("\"running\":true"), json);
     }

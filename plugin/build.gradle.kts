@@ -29,6 +29,15 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.7.0</h3>
+            <ul>
+              <li>By URL: group the selected requests by URL with count, errors, average, p95, max, total time and SQL</li>
+              <li>Fit to data: zoom the time axis of a history view to where the requests are</li>
+              <li>Before/after restart comparison leaves out the first request of each run (JVM warm-up)</li>
+              <li>Method flow now works for Spring Boot 3.2+ apps started with java -jar</li>
+              <li>The hover marker on the chart follows the mouse without delay. The top bar fits on one line from 1366 px</li>
+              <li>Browser tab icon for the dashboard</li>
+            </ul>
             <h3>0.6.0</h3>
             <ul>
               <li>Dashboard inside the IDE: Tools &gt; BackendLab APM &gt; Open Dashboard opens a tool window; Open in Browser is still there</li>
