@@ -1,59 +1,150 @@
 # BackendLab APM
 
-Local APM plugin for IntelliJ IDEA - live requests, SQL, logs and errors for Tomcat and Spring Boot.
+Local APM for IntelliJ IDEA: see every request of your Tomcat or Spring Boot app with its response time, SQL, logs, errors and method flow, while you develop.
 
-개발 기준과 결정사항은 [CLAUDE.md](CLAUDE.md).
+> 🇰🇷 **인텔리제이(IntelliJ)에서 내 로컬 WAS의 요청·SQL·로그·에러를 한눈에** — [한국어 설명](#한국어)
 
-## 화면
+No VM options to type, no server to install, no account. Records stay on your PC and nothing is sent over the network.
 
-> 아래 화면은 저장소의 `sample/boot` 앱으로 만든 데이터다.
+![Response time distribution](docs/images/overview.png)
 
-### 응답시간 분포도
-요청 하나가 점 하나. 파랑은 정상, 빨강은 에러, 네모는 배치, 초록 점선은 WAS 재시작이다. 이력을 볼 때 "데이터 구간만"을 누르면 요청이 있는 구간으로 가로축을 좁힌다.
+## Screenshots
 
-![응답시간 분포도](docs/images/overview.png)
+**Find where the time went** — group the requests you dragged over by URL, or their SQL by statement
 
-### URL별 요약
-드래그로 고른 요청을 "URL별"로 묶으면 건수, 에러, 평균, p95, 최대, 총 시간, SQL 평균이 나온다. "총 소요시간 순"으로 정렬하면 시간을 가장 많이 쓴 곳이 위로 온다.
+| By URL | By SQL |
+|---|---|
+| ![By URL](docs/images/by-url.png) | ![By SQL](docs/images/by-sql.png) |
 
-![URL별 요약](docs/images/by-url.png)
+**Method flow** — Controller → Service → Repository with the slowest method marked
 
-### 흐름: 어디서 느렸는지
-점을 드래그하면 요청 목록이 나오고, 요청을 누르면 메서드 흐름이 보인다. 가장 느린 메서드를 표시한다.
+![Method flow](docs/images/flow.png)
 
-![메서드 흐름](docs/images/flow.png)
+**SQL with bind values** — the same statement run again and again is flagged as N+1
 
-### SQL: 바인드 값과 N+1 의심
-SQL마다 실행 시간과 바인드 값을 보여 준다. 같은 SQL이 반복되면 N+1 의심으로 묶는다.
+![SQL and N+1](docs/images/sql-n1.png)
 
-![SQL과 N+1](docs/images/sql-n1.png)
+**Errors** — the method that threw, the message, and the stack trace (click a line to open it in the editor)
 
-### 에러
-예외가 지나간 메서드와 예외 메시지, 그 요청에서 찍힌 로그를 같이 본다.
+| Flow | Stack trace |
+|---|---|
+| ![Error flow](docs/images/error.png) | ![Stack trace](docs/images/stack.png) |
 
-![에러 흐름](docs/images/error.png)
+**Before and after a restart** — fix the code, restart, and compare the same URL. Here the N+1 fix took SQL from 7 to 1 per request. The first request of each run is left out (JVM warm-up).
 
-### 재시작 전후 비교
-코드를 고치고 WAS를 다시 띄운 뒤, 같은 URL의 재시작 전후를 비교한다. 아래는 N+1을 고친 뒤 SQL 수가 7개에서 1개로 준 모습이다. 각 실행의 첫 요청은 JVM 워밍업이라 빼고 센다.
+![Compare before and after a restart](docs/images/compare.png)
 
-![재시작 전후 비교](docs/images/compare.png)
+Screenshots are made with the sample app in [`sample/boot`](sample/boot).
 
-## 빌드
+## Features
+
+- **Response time distribution chart**: every request is a dot, errors are red, batch runs are squares, restarts are marked. Click a dot for details, drag to list requests. Live, or look back by period or date
+- **Search** by URL, SQL text or MyBatis mapper ID; filter by WAS and errors
+- **By URL / By SQL** summaries: count, errors, average, p95, max and total time
+- **Request detail**: method flow, SQL with timing and bind values ("Copy SQL with values"), N+1 detection, logs of that request only (Logback, Log4j2), errors including ones handled by Spring MVC
+- **Compare** with the previous request, the last one before a restart, or a pinned request
+- **Jump to code**: mapper ID → statement in the mapper XML, flow method → source, stack trace line → that line
+- **Batch jobs**: `@Scheduled`, Quartz and Spring Batch are recorded like requests
+- **Debug and hot swap** keep working while the agent is attached
+- English and Korean, light and dark
+
+## Supported
+
+- IntelliJ IDEA 2024.2 or later, Community edition included
+- Tomcat 9 and 10 (javax and jakarta): external Tomcat with Smart Tomcat, embedded Tomcat in Spring Boot
+- Applications on Java 8 or later. Any JDBC driver and connection pool, MyBatis 3.2.8 or later
+
+Not covered yet: apps started by Gradle tasks (`bootRun`, `tomcatRun`), async threads, outgoing HTTP calls, WebFlux, servers other than Tomcat.
+
+## Installation
+
+### From JetBrains Marketplace
+
+1. Open IntelliJ IDEA
+2. Go to **Settings** > **Plugins** > **Marketplace**
+3. Search for **BackendLab APM**
+4. Click **Install**
+
+### Install from Disk
+
+1. Download the latest release `.zip` file
+2. Go to **Settings** > **Plugins** > **⚙️** > **Install Plugin from Disk...**
+3. Select the downloaded `.zip` file
+
+### Use
+
+1. Run or debug your app from IntelliJ IDEA as usual (Smart Tomcat, Spring Boot or Application run configuration). The agent is attached automatically
+2. Open **Tools** > **BackendLab APM** > **Open Dashboard** (or **Open in Browser**: `http://localhost:7070`)
+
+## Build
 
 ```
-./gradlew build                 # 전체 빌드 + 테스트 (에이전트: 내장 Tomcat 9/10)
-./gradlew :plugin:buildPlugin   # plugin/build/distributions/backendlab-apm-<버전>.zip
+./gradlew build                 # build and test (agent tests use embedded Tomcat 9 and 10)
+./gradlew :plugin:buildPlugin   # plugin/build/distributions/backendlab-apm-<version>.zip
 ```
 
-## 모듈
-
-| 폴더 | 내용 |
+| Folder | Contents |
 | --- | --- |
-| `agent/` | WAS에 붙는 에이전트 (Java 8 바이트코드, ByteBuddy relocate) |
-| `plugin/` | IntelliJ 플러그인: `-javaagent` 주입, 웹 서버(localhost:7070) |
-| `web/` | 화면 (순수 JS + Canvas). 플러그인 리소스 `/web`으로 포함 |
-| `sample/war` | 외부 Tomcat 9용 시험 WAR (`/fast`, `/slow`, `/error`, `/status500`, `/random`) |
-| `sample/boot` | Spring Boot 3.5 (내장 Tomcat 10.1) 시험 앱 |
-| `sample/load.sh` | 부하 스크립트: `sample/load.sh http://localhost:8080/sample 60` |
+| `agent/` | Java agent attached to the WAS (Java 8 bytecode, relocated ByteBuddy). Writes records only |
+| `plugin/` | IntelliJ plugin: adds `-javaagent`, local web server (127.0.0.1:7070), jump to code |
+| `web/` | Dashboard (plain JavaScript and Canvas, no CDN) |
+| `sample/war` | Test WAR for an external Tomcat 9 |
+| `sample/boot` | Spring Boot 3.5 test app |
 
-데이터는 `~/.backendlab-apm/<WAS 이름>/<날짜>.jsonl` 에만 저장되고 외부로 보내지 않는다.
+Records are written to `~/.backendlab-apm/<WAS name>/<date>.jsonl`.
+
+## Bug Reports & Suggestions
+
+Found a bug or have a suggestion? Please [open an issue](https://github.com/conven/backendlab-apm/issues) or contact us at [koojaeken@gmail.com](mailto:koojaeken@gmail.com).
+
+## Links
+
+- **Homepage**: [https://backend-lab.com](https://backend-lab.com)
+- **Source code**: [github.com/conven/backendlab-apm](https://github.com/conven/backendlab-apm)
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+---
+
+## 한국어
+
+### 인텔리제이(IntelliJ)에서 쓰는 로컬 개발용 APM
+
+평소처럼 IntelliJ에서 Tomcat이나 Spring Boot를 실행하면, 요청마다 응답시간·SQL·로그·에러·메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 기록은 내 PC(`~/.backendlab-apm`)에만 남습니다.
+
+### 지원 기능
+
+- **응답시간 분포도**: 요청 하나가 점 하나. 파랑은 정상, 빨강은 에러, 네모는 배치, 초록 점선은 WAS 재시작. 점을 누르면 상세, 드래그하면 요청 목록
+- **검색**: URL, SQL 문, MyBatis mapper ID로 찾기. WAS별·에러만 걸러 보기
+- **URL별 / SQL별 요약**: 건수, 에러, 평균, p95, 최대, 총 시간. 시간을 가장 많이 쓴 곳을 바로 찾습니다
+- **요청 상세**: 메서드 흐름(가장 느린 메서드 표시), SQL과 바인드 값("값 넣은 SQL 복사"), N+1 의심, 그 요청의 로그만, 에러(Spring MVC가 처리한 예외 포함)
+- **수정 전후 비교**: 직전 요청, 재시작 전 요청, 고정한 요청과 비교. 각 실행의 첫 요청은 JVM 워밍업이라 빼고 셉니다
+- **코드로 이동**: mapper ID → XML 쿼리, 흐름의 메서드 → 소스, 스택트레이스 줄 → 그 줄
+- **배치**: `@Scheduled`, Quartz, Spring Batch도 요청처럼 기록
+- 에이전트를 붙여도 **디버그와 핫스왑**이 그대로 됩니다
+- 영어/한국어, 라이트/다크
+
+### 지원 환경
+
+- IntelliJ IDEA 2024.2 이상, 무료(Community) 버전 포함
+- Tomcat 9, 10(javax, jakarta): Smart Tomcat으로 띄운 외부 Tomcat, Spring Boot 내장 Tomcat
+- Java 8 이상 애플리케이션, 모든 JDBC 드라이버와 커넥션 풀, MyBatis 3.2.8 이상
+
+아직 안 되는 것: Gradle 작업(`bootRun`, `tomcatRun`)으로 띄운 앱, 비동기 스레드, 외부 HTTP 호출, WebFlux, Tomcat 외 서버.
+
+### 설치 방법
+
+1. **Settings** > **Plugins** > **Marketplace**에서 **BackendLab APM**을 검색해 설치합니다.
+   또는 `.zip`을 받아 **Settings** > **Plugins** > **⚙️** > **Install Plugin from Disk...**로 설치합니다.
+2. IntelliJ에서 평소처럼 실행(Run)하거나 디버그(Debug)합니다. 에이전트는 자동으로 붙습니다.
+3. **Tools** > **BackendLab APM** > **대시보드 열기**(또는 **브라우저로 열기**: `http://localhost:7070`)
+
+### 자주 묻는 질문
+
+- **VM 옵션을 넣어야 하나요?** 아니요. 플러그인이 실행할 때 자동으로 붙입니다.
+- **데이터가 밖으로 나가나요?** 아니요. 내 PC에만 저장하고, 화면 서버는 127.0.0.1에서만 접속을 받습니다.
+- **운영 서버에 써도 되나요?** 로컬 개발용입니다. 운영 서버에는 붙이지 마세요.
+
+버그 제보 · 기능 제안은 [GitHub 이슈](https://github.com/conven/backendlab-apm/issues)로 남겨 주세요.

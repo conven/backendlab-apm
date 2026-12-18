@@ -29,6 +29,10 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.8.1</h3>
+            <ul>
+              <li>Plugin description: By URL / By SQL, search and stack trace links; source code and issue links</li>
+            </ul>
             <h3>0.8.0</h3>
             <ul>
               <li>By SQL: group the SQL of the selected requests by statement with runs, requests, errors, average, max, total time and mapper ID</li>
