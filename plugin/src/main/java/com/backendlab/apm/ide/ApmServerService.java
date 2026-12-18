@@ -67,6 +67,7 @@ public final class ApmServerService implements Disposable {
         }
         if (started) {
             String url = url();
+            ApmToolWindowFactory.reloadAll(url);
             NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
                     .createNotification(GROUP, ApmBundle.message("notify.portChanged", url), NotificationType.INFORMATION)
                     .addAction(NotificationAction.createSimpleExpiring(ApmBundle.message("notify.openDashboard"),

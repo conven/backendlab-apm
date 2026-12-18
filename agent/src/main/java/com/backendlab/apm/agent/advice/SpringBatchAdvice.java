@@ -14,7 +14,8 @@ public final class SpringBatchAdvice {
     }
 
     @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
-    public static void exit(@Advice.Enter long start, @Advice.This Object job, @Advice.Thrown Throwable thrown) {
-        Trace.endSpringBatch(start, job, thrown);
+    public static void exit(@Advice.Enter long start, @Advice.This Object job, @Advice.Argument(0) Object execution,
+                            @Advice.Thrown Throwable thrown) {
+        Trace.endSpringBatch(start, job, execution, thrown);
     }
 }

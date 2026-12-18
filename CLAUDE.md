@@ -77,10 +77,10 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | SQL | `prepareStatement`, `prepareCall`, `execute*` | 커넥션 풀 래퍼 중복은 호출 깊이로 제거 |
 | 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). 에이전트 인자 `bind=false`로 끈다(플러그인 설정에서 넘김). 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
-| 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시 |
-| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, 에이전트 인자 `flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. 어노테이션 없는 클래스는 에이전트 인자 `packages=com.a;com.b`로 추가하며, 플러그인이 프로젝트에서 정해 넘긴다. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
+| 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시. Spring Batch는 스텝이 실패해도 예외 없이 FAILED로 끝나므로 잡 상태로 에러를 정하고, 잡 저장소(`SimpleJobRepository`) 안의 메타데이터 SQL은 남기지 않는다 |
+| 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, 에이전트 인자 `flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. jar에서 읽은 클래스(라이브러리, 사내 공통 jar)는 빼고 빌드 폴더·`WEB-INF/classes`·`BOOT-INF/classes`의 프로젝트 클래스만 넣는다. 어노테이션 없는 클래스는 `packages=`(프로젝트 자동, jar 제외)와 `extra=`(사용자가 넣은 패키지, jar 안도 포함)로 추가한다. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
 
-위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses)은 테스트로 확인했다. Spring Batch는 아직 확인 안 함.
+위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses), Spring Batch 5.2(실제 JobRepository + H2)는 테스트로 확인했다.
 
 필수 규칙:
 
@@ -115,7 +115,8 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - Smart Tomcat의 Run/Debug 실행기는 IntelliJ 표준 실행기를 상속하므로 주입 가능한 구조다(소스 확인, 실제 IDE 실행은 확인 안 함).
 - Gradle 작업(bootRun, appRun, tomcatRun 등)으로 띄우면 IntelliJ가 JVM을 직접 만들지 않아 주입되지 않는다. 실행할 때 한 번 알림을 띄운다(`GradleRunNotice`, "다시 보지 않기").
 - 설정(Settings > Tools > BackendLab APM, `backendlab-apm.xml`, application 단위): 사용 여부, 포트(기본 7070), 보관 기간(7일), 메서드 흐름, 프로젝트 패키지 자동 추적(기본 켜짐), 추가 패키지, 바인드 값 저장(기본 켜짐)
-- 에이전트 인자는 플러그인이 만든다: `name=실행구성,bind=false,flow=false,packages=a;b`. 자동 패키지는 모듈의 운영 소스 루트에서 폴더가 하나뿐인 동안 내려가 갈라지는 곳(두 단계 이상)이다(`ProjectPackages`).
+- 에이전트 인자는 플러그인이 만든다: `name=실행구성,bind=false,flow=false,packages=a;b,extra=c`(extra = 설정의 추가 패키지). 자동 패키지는 모듈의 운영 소스 루트에서 폴더가 하나뿐인 동안 내려가 갈라지는 곳(두 단계 이상)이다(`ProjectPackages`).
+- Tools > BackendLab APM 하위 메뉴: 대시보드 열기(IDE 도구 창, JCEF로 같은 localhost 화면. JCEF를 못 쓰면 브라우저), 브라우저로 열기, 기록 삭제. 도구 창 위에 새로고침·브라우저로 열기 버튼, 포트를 바꾸면 열린 도구 창도 새 주소로 다시 연다. 기록 삭제는 WAS(전체 또는 하나)를 골라 지운다. 고정한 요청은 선택해야 지운다. 실행 중인 WAS가 쓰는 파일은 지우지 않고 비운다(에이전트가 이어 쓰기로 열어 둠). 멈춘 WAS는 남는 것이 없으면 폴더째 지운다(`WasDirs.delete`).
 - 포트 변경은 IDE 재시작 없이 적용한다. 사용 중이면 다른 포트로 바꾸지 말고 알림과 설정 열기 버튼을 띄운다.
 - 에이전트 관련 설정은 다음 WAS 실행부터 적용된다고 안내한다.
 - 문구: 플러그인은 `messages/ApmBundle(_ko).properties`, 화면은 `web/i18n.js`(키 = 영어 원문). 화면 언어는 IDE 언어(`/api/config`)를 따르고 화면 오른쪽 위에서 바꿀 수 있다.

@@ -42,7 +42,7 @@ class ProjectPackagesTest {
     void agentArgsFollowSettings() {
         ApmSettings.State s = new ApmSettings.State();
         s.packages = "com.extra";
-        assertEquals("name=web,packages=com.extra", ApmProgramPatcher.agentArgs("web", s, List.of()));
+        assertEquals("name=web,extra=com.extra", ApmProgramPatcher.agentArgs("web", s, List.of()));
         s.bind = false;
         s.flow = false;
         assertEquals("name=web,bind=false,flow=false", ApmProgramPatcher.agentArgs("web", s, List.of()));

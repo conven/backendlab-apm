@@ -12,6 +12,7 @@ import com.backendlab.apm.agent.advice.PrepareAdvice;
 import com.backendlab.apm.agent.advice.QuartzAdvice;
 import com.backendlab.apm.agent.advice.ScheduledAdvice;
 import com.backendlab.apm.agent.advice.SpringBatchAdvice;
+import com.backendlab.apm.agent.advice.SpringBatchRepositoryAdvice;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.dynamic.scaffold.MethodGraph;
@@ -31,6 +32,8 @@ import static net.bytebuddy.matcher.ElementMatchers.isAbstract;
 import static net.bytebuddy.matcher.ElementMatchers.isAnnotatedWith;
 import static net.bytebuddy.matcher.ElementMatchers.isBootstrapClassLoader;
 import static net.bytebuddy.matcher.ElementMatchers.isInterface;
+import static net.bytebuddy.matcher.ElementMatchers.isMethod;
+import static net.bytebuddy.matcher.ElementMatchers.isPublic;
 import static net.bytebuddy.matcher.ElementMatchers.isSynthetic;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
 import static net.bytebuddy.matcher.ElementMatchers.named;
@@ -68,7 +71,7 @@ public final class ApmAgent {
             install(inst, config);
             AgentLog.info("started: " + config.wasDir() + (config.bind() ? "" : " (bind values off)")
                     + (config.flow() ? "" : " (method flow off)")
-                    + (config.packages().isEmpty() ? "" : " packages=" + config.packages()));
+                    + (config.allPackages().isEmpty() ? "" : " packages=" + config.allPackages()));
         } catch (Throwable t) {
             AgentLog.error("disabled", t);
         }
@@ -121,11 +124,13 @@ public final class ApmAgent {
                 .type(not(isInterface()).and(hasSuperType(named("org.quartz.Job"))))
                 .transform(advice(QuartzAdvice.class, named("execute").and(takesArguments(1)).and(not(isAbstract()))))
                 .type(named("org.springframework.batch.core.job.AbstractJob"))
-                .transform(advice(SpringBatchAdvice.class, named("execute").and(takesArguments(1))));
+                .transform(advice(SpringBatchAdvice.class, named("execute").and(takesArguments(1))))
+                .type(named("org.springframework.batch.core.repository.support.SimpleJobRepository"))
+                .transform(advice(SpringBatchRepositoryAdvice.class, isPublic().and(not(isAbstract())).and(isMethod())));
         if (config.flow()) {
             // 메서드 흐름: 앱 클래스에만. 다른 계측과 같은 메서드에 겹쳐도 된다
             builder = builder
-                    .type(FlowMatchers.types(config.packages()))
+                    .type(FlowMatchers.raw(config.allPackages(), config.extra()))
                     .transform(advice(FlowAdvice.class, FlowMatchers.methods()));
         }
         if (config.bind()) {
@@ -138,7 +143,7 @@ public final class ApmAgent {
                                     .or(named("clearParameters").and(takesArguments(0))))));
         }
         // 바이트를 먼저 훑어 계측될 수 없는 클래스는 ByteBuddy 까지 보내지 않는다
-        inst.addTransformer(new QuickFilter(builder.makeRaw(), config.packages()));
+        inst.addTransformer(new QuickFilter(builder.makeRaw(), config.allPackages()));
     }
 
     private static AgentBuilder.Transformer advice(final Class<?> adviceClass,

@@ -29,12 +29,19 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.6.0</h3>
             <ul>
-              <li>Settings page: port (applied without restart), history days, method flow, extra packages, bind values</li>
-              <li>Method flow also traces classes without annotations in your project packages</li>
-              <li>Korean user interface</li>
-              <li>History, pinned requests, before/after comparison, open MyBatis XML and methods in the IDE</li>
-              <li>Resizable, minimizable and maximizable panes</li>
+              <li>Dashboard inside the IDE: Tools &gt; BackendLab APM &gt; Open Dashboard opens a tool window; Open in Browser is still there</li>
+              <li>Delete Records: remove saved records per WAS, keeping pinned requests unless you choose otherwise</li>
+              <li>SQL is no longer cut off. Long statements are folded, and MyBatis XML indentation and blank lines are cleaned up</li>
+              <li>Method flow leaves out classes from JAR libraries. Extra packages in the settings still include them</li>
+              <li>Clicking a mapper ID now moves to the statement in XML files with Windows line endings, and with duplicate mapper files</li>
+              <li>Spring Batch: failed jobs are shown as errors, and job repository SQL is left out</li>
+              <li>The drag selection on the chart follows the mouse without delay</li>
+            </ul>
+            <h3>0.5.0</h3>
+            <ul>
+              <li>Settings page, Korean user interface, history, pinned requests, before/after comparison, open MyBatis XML and methods in the IDE</li>
             </ul>
         """.trimIndent()
         ideaVersion {

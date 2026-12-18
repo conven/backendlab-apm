@@ -4,7 +4,10 @@ import com.backendlab.apm.server.Opener;
 import com.intellij.ide.impl.ProjectUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -38,7 +41,9 @@ final class IdeOpener implements Opener {
     public boolean openMapper(String id, String resource) {
         int dot = id.lastIndexOf('.');
         if (dot <= 0) return false;
-        String ns = id.substring(0, dot), stmt = id.substring(dot + 1);
+        String ns = id.substring(0, dot), raw = id.substring(dot + 1);
+        int bang = raw.indexOf('!'); // <selectKey> 는 "insertItem!selectKey" 로 기록된다
+        String stmt = bang > 0 ? raw.substring(0, bang) : raw;
         // 어노테이션 mapper 는 resource 가 "a/b/ItemMapper.java (best guess)" 다. 인터페이스 메서드로 간다
         if (resource != null && resource.contains(".java")) return openMethod(ns, stmt);
         Target t = find(p -> findMapper(p, ns, stmt, resource));
@@ -103,9 +108,13 @@ final class IdeOpener implements Opener {
             VirtualFile abs = LocalFileSystem.getInstance().findFileByPath(tail);
             if (abs != null) candidates.add(abs);
         }
+        // 쿼리 id 까지 맞는 파일을 먼저 찾는다. namespace 만 맞는 파일(오래된 복사본 등)은 마지막에 연다
+        Target nsOnly = null;
         for (VirtualFile f : candidates) {
             Target t = statementIn(p, f, ns, stmt);
-            if (t != null) return t;
+            if (t == null) continue;
+            if (t.offset() >= 0) return t;
+            if (nsOnly == null) nsOnly = t;
         }
         // resource 로 못 찾으면 namespace 로 찾는다
         Collection<VirtualFile> xmls = FilenameIndex.getAllFilesByExt(p, "xml", scope);
@@ -114,9 +123,11 @@ final class IdeOpener implements Opener {
             if (candidates.contains(f)) continue;
             if (++n > MAX_XML_SCAN) break;
             Target t = statementIn(p, f, ns, stmt);
-            if (t != null) return t;
+            if (t == null) continue;
+            if (t.offset() >= 0) return t;
+            if (nsOnly == null) nsOnly = t;
         }
-        return null;
+        return nsOnly == null ? null : new Target(p, nsOnly.file(), -nsOnly.offset() - 1, null);
     }
 
     /** "file [C:\a\ItemMapper.xml]", "class path resource [a/ItemMapper.xml]", "a/ItemMapper.xml" 에서 경로만 꺼낸다. */
@@ -133,18 +144,33 @@ final class IdeOpener implements Opener {
 
     private static Target statementIn(Project p, VirtualFile f, String ns, String stmt) throws IOException {
         if (f.isDirectory() || f.getLength() > 5_000_000) return null;
-        String text = VfsUtilCore.loadText(f);
-        int at = statementOffset(text, ns, stmt);
-        return at < 0 ? null : new Target(p, f, at, null);
+        int at = statementOffset(editorText(f), ns, stmt);
+        if (at == NOT_FOUND) return null;
+        return new Target(p, f, at, null); // 음수면 namespace 만 맞은 것(-(mapper 위치) - 1)
     }
 
-    /** namespace 가 맞는 mapper XML 에서 id 가 stmt 인 태그의 위치. 없으면 -1, namespace 만 맞으면 mapper 태그 위치. */
+    /**
+     * 편집기 기준 글자 위치를 계산하려고 문서와 같은 텍스트를 쓴다.
+     * 편집기는 줄바꿈을 \n 으로 바꿔 들고 있어서 CRLF 파일의 원본 위치로 이동하면 줄 수만큼 뒤로 밀린다.
+     * 열려 있는 파일은 저장 안 한 수정까지 반영된 문서를 쓴다.
+     */
+    private static String editorText(VirtualFile f) throws IOException {
+        Document doc = FileDocumentManager.getInstance().getCachedDocument(f);
+        return doc != null ? doc.getText() : StringUtil.convertLineSeparators(VfsUtilCore.loadText(f));
+    }
+
+    static final int NOT_FOUND = Integer.MIN_VALUE;
+
+    /**
+     * namespace 가 맞는 mapper XML 에서 id 가 stmt 인 태그의 위치.
+     * namespace 가 다르면 {@link #NOT_FOUND}, namespace 만 맞으면 -(mapper 태그 위치) - 1.
+     */
     static int statementOffset(String text, String ns, String stmt) {
         Matcher nsm = Pattern.compile("<mapper\\b[^>]*\\bnamespace\\s*=\\s*[\"']" + Pattern.quote(ns) + "[\"']").matcher(text);
-        if (!nsm.find()) return -1;
+        if (!nsm.find()) return NOT_FOUND;
         Matcher sm = Pattern.compile("<(select|insert|update|delete|sql)\\b[^>]*\\bid\\s*=\\s*[\"']" + Pattern.quote(stmt) + "[\"']")
                 .matcher(text);
-        return sm.find(nsm.start()) ? sm.start() : nsm.start();
+        return sm.find(nsm.start()) ? sm.start() : -nsm.start() - 1;
     }
 
     private static Target findMethod(Project p, String type, String method) {

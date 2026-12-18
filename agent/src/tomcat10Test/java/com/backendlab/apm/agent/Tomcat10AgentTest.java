@@ -23,7 +23,7 @@ import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tomcat 10(jakarta): HikariCP 래퍼 중복 제거, SQL 에러, Logback 로그, 배치(@Scheduled, Quartz), 메서드 흐름. */
+/** Tomcat 10(jakarta): HikariCP 래퍼 중복 제거, SQL 에러, Logback 로그, 배치(@Scheduled, Quartz, Spring Batch), 메서드 흐름. */
 class Tomcat10AgentTest {
     static Tomcat tomcat;
     static int port;
@@ -78,6 +78,9 @@ class Tomcat10AgentTest {
                     case "/flow":
                         resp.getWriter().print(new demo.flow.OrderController(ds).list());
                         return;
+                    case "/flow-lib":
+                        resp.getWriter().print(new demo.lib.LibService().help("x"));
+                        break;
                     case "/flow-fail":
                         resp.getWriter().print(new demo.flow.OrderController(ds).fail());
                         return;
@@ -154,6 +157,25 @@ class Tomcat10AgentTest {
         assertTrue(q.contains("\"e\":1") && q.contains("quartz failed"), q);
     }
 
+    @Test
+    void recordsSpringBatchJobs() throws Exception {
+        assertEquals("COMPLETED", demo.batch.SpringBatchDemo.run(ds, false).getStatus().name());
+        String r = Records.await("Spring Batch settleJob");
+        assertTrue(r.contains("\"k\":\"batch\",\"m\":\"BATCH\""), r);
+        assertFalse(r.contains("\"e\":1"), r);
+        // 스텝 안의 SQL 과 로그가 잡 한 건에 묶인다
+        assertTrue(r.contains("SELECT COUNT(*) FROM item WHERE id > ?"), r);
+        assertTrue(r.contains("\"msg\":\"settled\""), r);
+        // Spring Batch 자체의 실행 이력 SQL(BATCH_ 테이블)은 빼서 SQL 은 앱 SQL 1건, 가짜 N+1 도 없다
+        assertTrue(r.contains("\"sc\":1,"), r);
+        assertFalse(r.contains("BATCH_") || r.contains("\"n1\""), r);
+
+        // 스텝이 실패하면 Spring Batch 는 예외를 던지지 않고 FAILED 로 끝난다. 잡 상태로 에러를 표시한다
+        assertEquals("FAILED", demo.batch.SpringBatchDemo.run(ds, true).getStatus().name());
+        String f = Records.await("Spring Batch failingSettleJob");
+        assertTrue(f.contains("\"e\":1") && f.contains("settle failed"), f);
+    }
+
     private static int get(String path) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
         int code = c.getResponseCode();
@@ -187,7 +209,17 @@ class Tomcat10AgentTest {
         assertFalse(flow.contains("<init>"), flow);
         // SQL 은 실행한 메서드 노드(findName = 2번, 4번)를 가리킨다
         assertTrue(r.contains("\"q\":\"SELECT name FROM item WHERE id = ?\",\"f\":2"), r);
-        assertTrue(r.contains("\"q\":\"SELECT name FROM item WHERE id = ?\",\"f\":4"), r);
+        // 같은 SQL 은 두 번째부터 문장 대신 처음 기록한 번호(qr)만 남긴다
+        assertTrue(r.contains("\"qr\":0,\"f\":4"), r);
+    }
+
+    @Test
+    void skipsLibraryJarClassesUnlessAddedByUser() throws Exception {
+        assertEquals(200, get("/app/flow-lib"));
+        String r = Records.await("/app/flow-lib");
+        // jar 안의 @Service 는 빠지고, 사용자가 넣은 패키지(extra=demo.lib.extra)는 jar 안이어도 들어간다
+        assertFalse(r.contains("demo.lib.LibService"), r);
+        assertTrue(r.contains("\"c\":\"demo.lib.extra.LibTool\",\"m\":\"wrap\""), r);
     }
 
     @Test

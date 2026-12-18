@@ -32,6 +32,9 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 1
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: -0.5px; }
 .legend i.ok { background: var(--ok); } .legend i.ng { background: var(--err); }
 .chart-wrap { position: relative; flex: 1; min-height: 0; }
+.sel-box { position: absolute; pointer-events: none; border: 1px dashed rgba(47,111,222,.8);
+  background: rgba(47,111,222,.08); }
+.sel-box[hidden] { display: none; }
 canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .tip { position: absolute; pointer-events: none; background: rgba(31,35,40,.92); color: #fff; padding: 6px 9px;
   border-radius: 6px; font-size: 12px; line-height: 1.5; max-width: 420px; word-break: break-all; z-index: 3; }
@@ -104,6 +107,11 @@ canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .params i { font-style: normal; color: var(--muted); }
 .mid { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #5b21b6; }
 pre.code { margin: 5px 0 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.sql-fold.folded pre.code { max-height: calc(1.45em * 8); overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent); }
+.fold-btn { margin-top: 3px; padding: 1px 8px; font-size: 11.5px; border: 1px solid var(--line); border-radius: 4px;
+  background: #fff; color: var(--ok); cursor: pointer; }
+.fold-btn:hover { background: #f3f6fb; }
 .x { color: var(--err); font-size: 12px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 .logs { width: 100%; border-collapse: collapse; font-size: 12px; }
 .logs td { padding: 4px 6px; vertical-align: top; border-bottom: 1px solid #f0f2f5; }

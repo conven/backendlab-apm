@@ -6,7 +6,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 에이전트 인자: name=WAS이름,dir=저장 루트,bind=false,flow=false,packages=com.a;com.b (모두 선택).
+ * 에이전트 인자: name=WAS이름,dir=저장 루트,bind=false,flow=false,packages=com.a;com.b,extra=com.c (모두 선택).
+ * packages 는 프로젝트 패키지(자동)로 jar 안의 클래스는 넣지 않고, extra 는 사용자가 직접 넣은 패키지로 jar 안이어도 넣는다.
  * 바인드 값과 메서드 흐름은 기본 켜짐. 인자 또는 VM 옵션 -Dbackendlab.apm.bind=false, -Dbackendlab.apm.flow=false 로 끈다.
  * 추가 패키지는 어노테이션 없는 클래스(XML 로 등록한 빈 등)도 흐름에 넣는다: -Dbackendlab.apm.packages=com.a,com.b
  * 기본 저장 위치는 ~/.backendlab-apm/&lt;WAS 이름&gt;/
@@ -17,13 +18,15 @@ public final class AgentConfig {
     private final boolean bind;
     private final boolean flow;
     private final List<String> packages;
+    private final List<String> extra;
 
-    private AgentConfig(String name, File rootDir, boolean bind, boolean flow, List<String> packages) {
+    private AgentConfig(String name, File rootDir, boolean bind, boolean flow, List<String> packages, List<String> extra) {
         this.name = name;
         this.rootDir = rootDir;
         this.bind = bind;
         this.flow = flow;
         this.packages = packages;
+        this.extra = extra;
     }
 
     public static AgentConfig parse(String args) {
@@ -32,7 +35,8 @@ public final class AgentConfig {
         boolean bind = !"false".equalsIgnoreCase(System.getProperty("backendlab.apm.bind"));
         boolean flow = !"false".equalsIgnoreCase(System.getProperty("backendlab.apm.flow"));
         List<String> packages = new ArrayList<String>();
-        addPackages(packages, System.getProperty("backendlab.apm.packages"));
+        List<String> extra = new ArrayList<String>();
+        addPackages(extra, System.getProperty("backendlab.apm.packages"));
         if (args != null) {
             for (String part : args.split(",")) {
                 int eq = part.indexOf('=');
@@ -51,6 +55,8 @@ public final class AgentConfig {
                     flow = !"false".equalsIgnoreCase(value);
                 } else if ("packages".equals(key)) {
                     addPackages(packages, value);
+                } else if ("extra".equals(key)) {
+                    addPackages(extra, value);
                 }
             }
         }
@@ -60,7 +66,8 @@ public final class AgentConfig {
         File root = dir == null || dir.isEmpty()
                 ? new File(System.getProperty("user.home"), ".backendlab-apm")
                 : new File(dir);
-        return new AgentConfig(sanitize(name), root, bind, flow, Collections.unmodifiableList(packages));
+        return new AgentConfig(sanitize(name), root, bind, flow, Collections.unmodifiableList(packages),
+                Collections.unmodifiableList(extra));
     }
 
     private static String defaultName() {
@@ -114,9 +121,25 @@ public final class AgentConfig {
         return flow;
     }
 
-    /** 어노테이션 없이도 흐름에 넣을 패키지 */
+    /** 어노테이션 없이도 흐름에 넣을 프로젝트 패키지. jar 안의 클래스는 제외 */
     public List<String> packages() {
         return packages;
+    }
+
+    /** 사용자가 직접 넣은 패키지. jar 안의 클래스도 흐름에 넣는다 */
+    public List<String> extra() {
+        return extra;
+    }
+
+    /** packages + extra */
+    public List<String> allPackages() {
+        List<String> all = new ArrayList<String>(packages);
+        for (String p : extra) {
+            if (!all.contains(p)) {
+                all.add(p);
+            }
+        }
+        return all;
     }
 
     /** PreparedStatement 바인드 값 저장 여부 (기본 켜짐) */

@@ -1,18 +1,16 @@
 package com.backendlab.apm.ide;
 
-import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.project.DumbAware;
 import org.jetbrains.annotations.NotNull;
 
-/** Tools > Open BackendLab APM */
-public final class OpenApmAction extends AnAction {
+/** Tools > BackendLab APM > 대시보드 열기: IDE 도구 창으로 연다. 못 쓰면 브라우저로 */
+public final class OpenApmAction extends AnAction implements DumbAware {
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        ApmServerService s = ApmServerService.getInstance();
-        s.ensureStarted();
-        BrowserUtil.browse(s.url());
+        if (!ApmToolWindowFactory.show(e.getProject())) OpenInBrowserAction.open();
     }
 
     @Override

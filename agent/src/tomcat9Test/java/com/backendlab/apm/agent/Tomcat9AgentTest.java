@@ -66,6 +66,11 @@ class Tomcat9AgentTest {
                             s.update("demo.rename", p);
                         }
                         break;
+                    case "/long-sql":
+                        try (SqlSession s = factory.openSession(true)) {
+                            s.selectList("demo.findLong", new HashMap<String, Object>());
+                        }
+                        break;
                     case "/log":
                         log.info("hello {}", "log4j");
                         log.error("failed", new IllegalArgumentException("bad arg"));
@@ -115,6 +120,19 @@ class Tomcat9AgentTest {
     }
 
     @Test
+    void keepsLongSqlWholeWithoutXmlIndentAndBlankLines() throws Exception {
+        assertEquals(200, get("/app/long-sql"));
+        String r = Records.await("/app/long-sql");
+        int at = r.indexOf("\"q\":\"") + 5;
+        String q = r.substring(at, r.indexOf("\",\"", at));
+        // 정리한 뒤에도 예전 상한(4,000자)보다 길다. 잘리지 않고 끝까지, 빈 줄 없이, 공통 들여쓰기는 빠진다
+        assertTrue(q.length() > 4000, q);
+        assertTrue(q.startsWith("SELECT\\n    id\\n    , 'c001"), q);
+        assertTrue(q.endsWith("FROM item"), q);
+        assertFalse(q.contains("\\n\\n") || q.contains("\\t") || q.contains("..."), q);
+    }
+
+    @Test
     void recordsMyBatisMapperSqlAndNPlusOne() throws Exception {
         assertEquals(200, get("/app/mybatis"));
         String r = Records.await("/app/mybatis");
@@ -125,6 +143,9 @@ class Tomcat9AgentTest {
         assertTrue(r.contains("\"res\":{\"demo.findAll\":\"demo/demo-mapper.xml\""), r);
         // 바인드 값 (기본 켜짐): 같은 Statement 를 다시 써도 실행마다 그때 값, 문자열은 SQL 리터럴로
         assertTrue(r.contains("\"mid\":\"demo.findById\",\"p\":[\"1\"]") && r.contains("\"mid\":\"demo.findById\",\"p\":[\"6\"]"), r);
+        // findById 6번 중 문장은 처음 한 번만 저장한다(1번), 나머지는 번호만
+        assertEquals(1, r.split("FROM item WHERE id = \\?\"", -1).length - 1, r);
+        assertTrue(r.contains("\"qr\":1,\"mid\":\"demo.findById\",\"p\":[\"6\"]"), r);
         assertTrue(r.contains("\"mid\":\"demo.rename\",\"p\":[\"'it''s'\",\"1\"]"), r);
         assertFalse(r.contains("\"mid\":\"demo.findAll\",\"p\""), r);
     }

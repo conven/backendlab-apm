@@ -62,13 +62,18 @@ public final class ApmProgramPatcher extends JavaProgramPatcher {
         }
     }
 
-    /** name=..,bind=false,flow=false,packages=a;b. 쉼표는 인자 구분자라 값에 넣지 않는다. */
+    /**
+     * name=..,bind=false,flow=false,packages=a;b,extra=c. 쉼표는 인자 구분자라 값에 넣지 않는다.
+     * packages 는 자동(프로젝트 소스, jar 안 클래스 제외), extra 는 사용자가 넣은 패키지(jar 안도 포함).
+     */
     static String agentArgs(String name, ApmSettings.State s, List<Path> roots) {
         StringBuilder sb = new StringBuilder("name=").append(name);
         if (!s.bind) sb.append(",bind=false");
         if (!s.flow) return sb.append(",flow=false").toString();
-        String pkgs = ProjectPackages.agentValue(ProjectPackages.fromSourceRoots(roots), ProjectPackages.parse(s.packages));
+        String pkgs = ProjectPackages.agentValue(ProjectPackages.fromSourceRoots(roots), List.of());
+        String extra = ProjectPackages.agentValue(List.of(), ProjectPackages.parse(s.packages));
         if (!pkgs.isEmpty()) sb.append(",packages=").append(pkgs);
+        if (!extra.isEmpty()) sb.append(",extra=").append(extra);
         return sb.toString();
     }
 

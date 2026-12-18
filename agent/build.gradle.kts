@@ -36,6 +36,16 @@ tasks.shadowJar {
 }
 tasks.assemble { dependsOn(tasks.shadowJar) }
 
+// 흐름 테스트용 라이브러리 jar: jar 에서 읽은 클래스는 extra 패키지가 아니면 흐름에서 빠지는지 본다
+val flowLib = sourceSets.create("flowLib")
+dependencies { add(flowLib.compileOnlyConfigurationName, "org.springframework:spring-context:6.2.12") }
+tasks.named<JavaCompile>(flowLib.compileJavaTaskName) { options.release = 21 }
+val flowLibJar = tasks.register<Jar>("flowLibJar") {
+    archiveFileName = "flow-lib.jar"
+    destinationDirectory = layout.buildDirectory.dir("flow-lib")
+    from(flowLib.output)
+}
+
 // 내장 Tomcat 9(javax), 10(jakarta)은 같은 패키지라 테스트 클래스패스를 나눈다.
 val junitVersion = "6.1.3"
 fun registerTomcatTest(name: String, tomcat: String, extra: List<String>, agentExtra: String = "") {
@@ -45,6 +55,7 @@ fun registerTomcatTest(name: String, tomcat: String, extra: List<String>, agentE
     dependencies {
         impl("org.apache.tomcat.embed:tomcat-embed-core:$tomcat")
         extra.forEach { impl(it) }
+        if (name == "tomcat10Test") impl(files(flowLibJar))
         impl(platform("org.junit:junit-bom:$junitVersion"))
         impl("org.junit.jupiter:junit-jupiter")
         add(ss.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
@@ -68,7 +79,7 @@ fun registerTomcatTest(name: String, tomcat: String, extra: List<String>, agentE
     }
     tasks.check { dependsOn(t) }
 }
-// Tomcat 9: MyBatis 3.2.8 + H2 + Log4j2 + 바인드 값(기본 켜짐) / Tomcat 10: HikariCP + H2 + Logback + 배치(@Scheduled, Quartz) + 바인드 값 끔 + 메서드 흐름, 핫스왑
+// Tomcat 9: MyBatis 3.2.8 + H2 + Log4j2 + 바인드 값(기본 켜짐) / Tomcat 10: HikariCP + H2 + Logback + 배치(@Scheduled, Quartz, Spring Batch) + 바인드 값 끔 + 메서드 흐름, 핫스왑
 registerTomcatTest("tomcat9Test", "9.0.125", listOf(
     "org.mybatis:mybatis:3.2.8",
     "com.h2database:h2:2.1.214",
@@ -80,4 +91,5 @@ registerTomcatTest("tomcat10Test", "10.1.63", listOf(
     "ch.qos.logback:logback-classic:1.5.18",
     "org.springframework:spring-context:6.2.12",
     "org.quartz-scheduler:quartz:2.5.2",
-), ",bind=false,packages=demo.plain")
+    "org.springframework.batch:spring-batch-core:5.2.6",
+), ",bind=false,packages=demo.plain,extra=demo.lib.extra")

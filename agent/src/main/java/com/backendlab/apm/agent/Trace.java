@@ -15,7 +15,11 @@ public final class Trace {
     static final int MAX_SQL = 500;
     static final int MAX_LOG = 1000;
     static final int MAX_STMT_MAP = 2000;
-    static final int MAX_SQL_TEXT = 4000;
+    /**
+     * SQL 은 자르지 않는다(사용자 결정). 같은 문장은 요청마다 한 번만 저장하므로 N+1 이어도 커지지 않는다.
+     * 반복문으로 만든 거대한 IN 목록 같은 비정상 입력에서 WAS 메모리를 지키는 안전 상한만 둔다.
+     */
+    static final int MAX_SQL_TEXT = 1000000;
     static final int MAX_LOG_TEXT = 2000;
     static final int MAX_URI = 2000;
     static final int MAX_STACK_FRAMES = 40;
@@ -39,6 +43,8 @@ public final class Trace {
     private int sqlDropped;
     private long sqlNanos;
     private final Map<String, Integer> sqlRepeat = new HashMap<String, Integer>();
+    /** SQL 문장 -> 처음 기록한 번호. 같은 문장은 두 번째부터 번호만 남긴다("qr") */
+    private final Map<String, Integer> sqlFirst = new HashMap<String, Integer>();
     private final IdentityHashMap<Object, String> stmtSql = new IdentityHashMap<Object, String>();
     private final IdentityHashMap<Object, ArrayList<String>> stmtParams = new IdentityHashMap<Object, ArrayList<String>>();
     private int bindDepth;
@@ -61,6 +67,8 @@ public final class Trace {
     private int logDepth;
 
     private Throwable error;
+    /** Spring Batch 잡 저장소(메타데이터 테이블) 안에서 실행한 SQL 은 앱 SQL 이 아니라 남기지 않는다 */
+    private int quiet;
     private boolean errorHandled;
 
     private Trace() {
@@ -110,9 +118,21 @@ public final class Trace {
         }
     }
 
-    /** Spring Batch AbstractJob: Job 이름 */
-    public static void endSpringBatch(long start, Object job, Throwable thrown) {
+    /** Spring Batch AbstractJob: Job 이름. 스텝이 실패하면 예외 없이 FAILED 로 끝나므로 잡 상태로 에러를 정한다 */
+    public static void endSpringBatch(long start, Object job, Object execution, Throwable thrown) {
         if (start != 0L) {
+            try {
+                Trace t = CURRENT.get();
+                if (t != null && t.error == null && thrown == null
+                        && "FAILED".equals(String.valueOf(Reflect.call(execution, "getStatus")))) {
+                    Object failures = Reflect.call(execution, "getAllFailureExceptions");
+                    Object first = failures instanceof java.util.List && !((java.util.List<?>) failures).isEmpty()
+                            ? ((java.util.List<?>) failures).get(0) : null;
+                    t.error = first instanceof Throwable ? (Throwable) first : new IllegalStateException("Spring Batch job FAILED");
+                }
+            } catch (Throwable ignore) {
+                // 상태를 못 읽으면 예외 여부로만 판단한다
+            }
             String name = Reflect.str(job, "getName");
             endBatch(start, "Spring Batch " + (name != null ? name : job == null ? "job" : job.getClass().getName()), thrown);
         } else {
@@ -160,6 +180,21 @@ public final class Trace {
     }
 
     // ---------------------------------------------------------------- JDBC
+
+    /** Spring Batch JobRepository 안: 메타데이터 SQL 을 기록하지 않는다 */
+    public static void quietEnter() {
+        Trace t = CURRENT.get();
+        if (t != null) {
+            t.quiet++;
+        }
+    }
+
+    public static void quietExit() {
+        Trace t = CURRENT.get();
+        if (t != null && t.quiet > 0) {
+            t.quiet--;
+        }
+    }
 
     /** @return 가장 바깥 prepare 면 시작 nanoTime, 아니면 0 (커넥션 풀 래퍼 중복 제거) */
     public static long prepareEnter() {
@@ -439,8 +474,11 @@ public final class Trace {
     // ---------------------------------------------------------------- 기록
 
     private void addSql(String sql, long start, long nanos, Throwable thrown, ArrayList<String> params) {
+        if (quiet > 0) {
+            return;
+        }
         sqlNanos += nanos;
-        String text = sql == null ? "(unknown SQL)" : sql.trim();
+        String text = sql == null ? "(unknown SQL)" : tidySql(sql);
         Integer c = sqlRepeat.get(text);
         if (c != null || sqlRepeat.size() < MAX_SQL) {
             sqlRepeat.put(text, c == null ? 1 : c + 1);
@@ -449,7 +487,7 @@ public final class Trace {
             sqlDropped++;
             return;
         }
-        sqlCount++;
+        int index = sqlCount++;
         if (sqls.length() > 0) {
             sqls.append(',');
         }
@@ -457,8 +495,14 @@ public final class Trace {
         ms(sqls, start - startNanos);
         sqls.append(",\"ms\":");
         ms(sqls, nanos);
-        sqls.append(",\"q\":");
-        Json.str(sqls, cut(text, MAX_SQL_TEXT));
+        Integer first = sqlFirst.get(text);
+        if (first != null) {
+            sqls.append(",\"qr\":").append(first.intValue());
+        } else {
+            sqlFirst.put(text, index);
+            sqls.append(",\"q\":");
+            Json.str(sqls, cut(text, MAX_SQL_TEXT));
+        }
         if (!mapperStack.isEmpty()) {
             sqls.append(",\"mid\":");
             Json.str(sqls, mapperStack.get(mapperStack.size() - 1));
@@ -697,6 +741,69 @@ public final class Trace {
             sb.append('0');
         }
         sb.append(frac);
+    }
+
+    /**
+     * MyBatis XML 의 들여쓰기와 동적 SQL 이 남긴 빈 줄을 정리한다. 줄 구성은 유지한다.
+     * 오른쪽 공백과 빈 줄을 지우고, 공통 들여쓰기(탭은 4칸)를 뺀 뒤 남은 들여쓰기는 공백으로 쓴다.
+     * MyBatis 는 문장 앞 공백을 잘라서 첫 줄만 들여쓰기가 없으므로 그때는 둘째 줄부터 공통을 잰다.
+     */
+    static String tidySql(String sql) {
+        String[] lines = sql.trim().split("\\r\\n|\\r|\\n", -1);
+        int common = Integer.MAX_VALUE;
+        for (int i = 0; i < lines.length; i++) {
+            lines[i] = rtrim(lines[i]);
+            if (i > 0 && !lines[i].isEmpty()) {
+                common = Math.min(common, indent(lines[i]));
+            }
+        }
+        if (common == Integer.MAX_VALUE) {
+            return lines[0];
+        }
+        StringBuilder sb = new StringBuilder(sql.length());
+        for (int n = 0; n < lines.length; n++) {
+            String l = lines[n];
+            if (l.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            int i = 0;
+            int width = 0;
+            while (i < l.length() && (l.charAt(i) == ' ' || l.charAt(i) == '\t')) {
+                width += l.charAt(i) == '\t' ? 4 : 1;
+                i++;
+            }
+            for (int w = n == 0 ? width : width - common; w > 0; w--) {
+                sb.append(' ');
+            }
+            sb.append(l, i, l.length());
+        }
+        return sb.toString();
+    }
+
+    private static String rtrim(String s) {
+        int end = s.length();
+        while (end > 0 && Character.isWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        return s.substring(0, end);
+    }
+
+    private static int indent(String s) {
+        int w = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\t') {
+                w += 4;
+            } else if (c == ' ') {
+                w++;
+            } else {
+                break;
+            }
+        }
+        return w;
     }
 
     static String cut(String s, int max) {

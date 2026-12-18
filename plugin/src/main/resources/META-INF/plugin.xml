@@ -4,24 +4,170 @@
     <vendor url="https://backend-lab.com">BackendLab</vendor>
 
     <description><![CDATA[
-    <p>A local APM for development. Run Tomcat (Smart Tomcat) or Spring Boot from IntelliJ IDEA as usual,
-    then open the dashboard from <b>Tools &gt; Open BackendLab APM</b>. No VM options, no server to install.</p>
+    <p><b>BackendLab APM</b> is a local APM for Java web development. Start Tomcat or Spring Boot from IntelliJ IDEA
+    the way you always do, and see every request with its response time, SQL, logs, errors and method flow.
+    No VM options to type, no server to install, no account. Everything stays on your PC.</p>
+
+    <h3>Getting started</h3>
+    <ol>
+      <li>Install the plugin.</li>
+      <li>Run or debug your application from IntelliJ IDEA: a Smart Tomcat (external Tomcat) run configuration,
+          a Spring Boot run configuration, or an Application run configuration of a Spring Boot app.
+          The agent is attached automatically.</li>
+      <li>Open <b>Tools &gt; BackendLab APM &gt; Open Dashboard</b>. The dashboard opens in an IDE tool window.
+          <b>Open in Browser</b> shows the same page in your web browser (<code>http://localhost:7070</code>).</li>
+    </ol>
+
+    <h3>Response time distribution chart</h3>
     <ul>
-      <li><b>Response time distribution chart</b>: every request is a dot, errors are red, batch runs are squares.
-          Drag over the chart to list the requests in that area.</li>
-      <li><b>Request detail</b>: SQL with bind values and MyBatis mapper IDs, logs of the request thread,
-          errors with stack traces, and the method flow (Controller &rarr; Service &rarr; Repository) with slow spots highlighted.</li>
-      <li><b>N+1 detection</b>: the same SQL run 5 times or more is flagged.</li>
-      <li><b>Before and after</b>: compare a request with the previous one, with the last one before a restart,
-          or with a pinned request. Medians per server run, SQL and method differences side by side.</li>
-      <li><b>Jump to code</b>: click a mapper ID to open the MyBatis XML statement, or a method in the flow to open it.</li>
-      <li><b>History</b>: requests are kept for 7 days (pinned ones longer), also after the server stops.</li>
-      <li>Batch jobs: <code>@Scheduled</code>, Quartz and Spring Batch.</li>
-      <li>Works with the free IntelliJ IDEA Community edition and external Tomcat. Java 8 and later applications.</li>
+      <li>Every request is a dot: time on the X axis, response time on the Y axis. Errors are red, batch runs are squares.</li>
+      <li>Click a dot to see the request. Drag over an area to list the requests in it (slowest first).</li>
+      <li>Live mode updates within a second. Choose last 10 minutes, last hour, today or any date to look back;
+          server restarts are marked on the chart.</li>
+      <li>Filter by WAS (or see all WAS at once), errors only, URL text. Static files are hidden by default.</li>
     </ul>
-    <p>Everything stays on your machine (<code>~/.backendlab-apm</code>). The dashboard listens on 127.0.0.1 only
-    and nothing is sent anywhere. Settings: <b>Settings &gt; Tools &gt; BackendLab APM</b>. English and Korean.</p>
-    <p>For development only. Do not attach it to production servers.</p>
+
+    <h3>Request detail</h3>
+    <ul>
+      <li><b>Flow</b>: the method tree from Controller to Service to Repository (Spring stereotypes, also custom meta-annotations,
+          plus classes in your project packages). Slow methods and the method that threw an exception are highlighted,
+          and SQL and warning logs appear under the method that ran them.</li>
+      <li><b>SQL</b>: every statement in order with its time, the MyBatis mapper ID, and the bind values.
+          "Copy SQL with values" puts a runnable statement on the clipboard. Long statements are folded.</li>
+      <li><b>N+1 detection</b>: the same statement run 5 times or more in one request is flagged.</li>
+      <li><b>Logs</b>: Logback and Log4j2 lines written by the request thread only.</li>
+      <li><b>Error</b>: the exception and stack trace, including exceptions handled by Spring MVC that still return 200.</li>
+    </ul>
+
+    <h3>Compare before and after a change</h3>
+    <ul>
+      <li>Compare a request with the previous call of the same URL, with the last one before a server restart,
+          or with a pinned request.</li>
+      <li>When the server was restarted, the median, average and p95 of each run are shown first,
+          so one warm-up request does not mislead you.</li>
+      <li>See the change in total time, SQL count and time per statement, and time per method.</li>
+      <li>Pin a request to keep it as a baseline. Pinned requests are kept after the history period.</li>
+    </ul>
+
+    <h3>Jump to code</h3>
+    <ul>
+      <li>Click a MyBatis mapper ID to open the statement in the mapper XML (project sources first).</li>
+      <li>Click a method in the flow to open it in the editor.</li>
+    </ul>
+
+    <h3>Batch jobs</h3>
+    <p><code>@Scheduled</code> methods, Quartz jobs and Spring Batch jobs are recorded like requests, with their SQL and logs.
+    Failed Spring Batch jobs are shown as errors, and Spring Batch's own job repository SQL is left out.</p>
+
+    <h3>Settings</h3>
+    <p><b>Settings &gt; Tools &gt; BackendLab APM</b>: enable or disable, dashboard port (applied without restarting the IDE),
+    history period (7 days by default), method flow, automatic project packages, extra packages to trace
+    (also inside JAR files, for example a shared company library), and bind values.
+    <b>Tools &gt; BackendLab APM &gt; Delete Records</b> removes saved records per WAS.</p>
+
+    <h3>Supported</h3>
+    <ul>
+      <li>IntelliJ IDEA 2024.2 or later, Community edition included.</li>
+      <li>Tomcat 9 and 10 (javax and jakarta): external Tomcat with Smart Tomcat, and embedded Tomcat in Spring Boot.</li>
+      <li>Applications on Java 8 or later. Any JDBC driver and connection pool, MyBatis 3.2.8 or later.</li>
+      <li>Debug mode and hot swap keep working while the agent is attached.</li>
+    </ul>
+
+    <h3>Privacy and safety</h3>
+    <ul>
+      <li>Records are written to <code>~/.backendlab-apm</code> on your PC. Nothing is sent over the network.</li>
+      <li>The dashboard listens on 127.0.0.1 only and checks the Host and Origin headers.</li>
+      <li>The agent never stops your application: if it fails, the application runs as usual.</li>
+      <li>Per request it keeps up to 500 SQL statements, 1,000 methods and 1,000 log lines and counts the rest.</li>
+      <li>This plugin is for local development. Do not attach it to production servers.</li>
+    </ul>
+
+    <h3>Not covered yet</h3>
+    <ul>
+      <li>Applications started by Gradle tasks such as <code>bootRun</code> or <code>tomcatRun</code>
+          (the IDE does not start that JVM; the plugin shows a notice).</li>
+      <li>Work on other threads (async), outgoing HTTP calls, WebFlux, and servers other than Tomcat.</li>
+    </ul>
+
+    <p>The user interface is available in English and Korean and follows the IDE language.</p>
+
+    <hr>
+    <h2>한국어</h2>
+    <p><b>BackendLab APM</b>은 Java 웹 개발용 로컬 APM입니다. 평소처럼 IntelliJ IDEA에서 Tomcat이나 Spring Boot를 실행하면
+    요청마다 응답시간, SQL, 로그, 에러, 메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 모든 데이터는 내 PC에만 남습니다.</p>
+
+    <h3>시작하기</h3>
+    <ol>
+      <li>플러그인을 설치합니다.</li>
+      <li>IntelliJ IDEA에서 평소처럼 실행(Run)하거나 디버그(Debug)합니다. Smart Tomcat(외부 Tomcat) 실행 구성,
+          Spring Boot 실행 구성, Spring Boot 앱의 Application 실행 구성에 에이전트가 자동으로 붙습니다.</li>
+      <li><b>Tools &gt; BackendLab APM &gt; 대시보드 열기</b>를 누르면 IDE 도구 창에 화면이 열립니다.
+          <b>브라우저로 열기</b>를 누르면 같은 화면을 웹 브라우저(<code>http://localhost:7070</code>)로 봅니다.</li>
+    </ol>
+
+    <h3>응답시간 분포도</h3>
+    <ul>
+      <li>요청 하나가 점 하나입니다. 가로는 시각, 세로는 응답시간이고 에러는 빨간 점, 배치는 네모입니다.</li>
+      <li>점을 누르면 요청 상세를, 영역을 드래그하면 그 안의 요청 목록(느린 순)을 봅니다.</li>
+      <li>실시간은 1초 안에 반영됩니다. 최근 10분, 1시간, 오늘, 날짜를 골라 지난 기록도 보고, 서버 재시작 시점이 차트에 표시됩니다.</li>
+      <li>WAS별(또는 전체 WAS 한 번에), 에러만, URL로 걸러 봅니다. 정적 파일은 기본으로 숨깁니다.</li>
+    </ul>
+
+    <h3>요청 상세</h3>
+    <ul>
+      <li><b>흐름</b>: Controller → Service → Repository 메서드 트리(Spring 스테레오타입, 사용자 정의 메타 어노테이션,
+          프로젝트 패키지의 클래스). 느린 메서드와 예외가 난 메서드를 강조하고, SQL과 경고 로그를 실행한 메서드 아래에 보여줍니다.</li>
+      <li><b>SQL</b>: 실행 순서대로 시간, MyBatis mapper ID, 바인드 값을 보여줍니다. "값 넣은 SQL 복사"로 바로 실행할 수 있는 SQL을 복사하고, 긴 SQL은 접어서 보여줍니다.</li>
+      <li><b>N+1 의심</b>: 한 요청에서 같은 SQL이 5번 이상 실행되면 표시합니다.</li>
+      <li><b>로그</b>: 그 요청을 처리한 스레드의 Logback, Log4j2 로그만 보여줍니다.</li>
+      <li><b>에러</b>: 예외와 스택 트레이스. Spring MVC가 처리해 200으로 응답한 예외도 에러로 표시합니다.</li>
+    </ul>
+
+    <h3>수정 전후 비교</h3>
+    <ul>
+      <li>같은 URL의 직전 요청, 서버 재시작 전 마지막 요청, 고정(📌)한 요청과 비교합니다.</li>
+      <li>재시작 전후를 비교하면 각 실행의 중앙값, 평균, p95를 먼저 보여줘서 워밍업 한 건에 속지 않습니다.</li>
+      <li>전체 소요시간, SQL 문장별 횟수와 시간, 메서드별 시간의 변화를 나란히 봅니다.</li>
+      <li>기준으로 삼을 요청은 고정해 둡니다. 고정한 요청은 보관 기간이 지나도 남습니다.</li>
+    </ul>
+
+    <h3>코드로 이동</h3>
+    <ul>
+      <li>MyBatis mapper ID를 누르면 mapper XML의 해당 쿼리가 열립니다(프로젝트 소스 우선).</li>
+      <li>흐름의 메서드를 누르면 에디터에서 그 메서드가 열립니다.</li>
+    </ul>
+
+    <h3>배치</h3>
+    <p><code>@Scheduled</code> 메서드, Quartz 잡, Spring Batch 잡도 요청처럼 한 건씩 SQL, 로그와 함께 기록합니다.
+    Spring Batch는 실패한 잡을 에러로 표시하고, Spring Batch 자체의 실행 이력 SQL은 빼고 보여줍니다.</p>
+
+    <h3>설정</h3>
+    <p><b>Settings &gt; Tools &gt; BackendLab APM</b>: 사용 여부, 화면 포트(IDE 재시작 없이 적용), 보관 기간(기본 7일), 메서드 흐름,
+    프로젝트 패키지 자동 추적, 추가로 추적할 패키지(사내 공통 라이브러리처럼 JAR 안의 클래스도 가능), 바인드 값 저장.
+    <b>Tools &gt; BackendLab APM &gt; 기록 삭제</b>로 WAS별 기록을 지웁니다.</p>
+
+    <h3>지원 환경</h3>
+    <ul>
+      <li>IntelliJ IDEA 2024.2 이상, 무료(Community) 버전 포함.</li>
+      <li>Tomcat 9, 10(javax, jakarta): Smart Tomcat으로 띄운 외부 Tomcat, Spring Boot 내장 Tomcat.</li>
+      <li>Java 8 이상 애플리케이션. 모든 JDBC 드라이버와 커넥션 풀, MyBatis 3.2.8 이상.</li>
+      <li>에이전트가 붙어 있어도 디버그와 핫스왑이 그대로 됩니다.</li>
+    </ul>
+
+    <h3>개인정보와 안전</h3>
+    <ul>
+      <li>기록은 내 PC의 <code>~/.backendlab-apm</code>에만 저장하고 외부로 보내지 않습니다.</li>
+      <li>화면 서버는 127.0.0.1에서만 접속을 받고 Host, Origin 헤더를 검사합니다.</li>
+      <li>에이전트가 실패해도 애플리케이션은 평소처럼 실행됩니다.</li>
+      <li>요청당 SQL 500건, 메서드 1,000건, 로그 1,000줄까지 저장하고 나머지는 건수만 셉니다.</li>
+      <li>로컬 개발용입니다. 운영 서버에 붙이지 마세요.</li>
+    </ul>
+
+    <h3>아직 지원하지 않는 것</h3>
+    <ul>
+      <li>Gradle 작업(<code>bootRun</code>, <code>tomcatRun</code> 등)으로 띄운 애플리케이션. IDE가 JVM을 직접 만들지 않아서이며, 실행할 때 안내를 띄웁니다.</li>
+      <li>다른 스레드(비동기) 작업, 외부 HTTP 호출, WebFlux, Tomcat 외 서버.</li>
+    </ul>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -32,6 +178,8 @@
     <extensions defaultExtensionNs="com.intellij">
         <java.programPatcher implementation="com.backendlab.apm.ide.ApmProgramPatcher"/>
         <notificationGroup id="BackendLab APM" displayType="BALLOON"/>
+        <toolWindow id="BackendLab APM" anchor="bottom" icon="/icons/apm.svg" doNotActivateOnStart="true"
+                    factoryClass="com.backendlab.apm.ide.ApmToolWindowFactory"/>
         <applicationConfigurable parentId="tools" instance="com.backendlab.apm.ide.ApmConfigurable"
                                  id="com.backendlab.apm.settings" key="settings.title" bundle="messages.ApmBundle"/>
     </extensions>
@@ -45,8 +193,12 @@
     </applicationListeners>
 
     <actions>
-        <action id="BackendLabApm.Open" class="com.backendlab.apm.ide.OpenApmAction" icon="/icons/apm.svg">
+        <!-- Tools > BackendLab APM > 대시보드 열기(IDE 도구 창) / 브라우저로 열기 / 기록 삭제 -->
+        <group id="BackendLabApm.Menu" popup="true" icon="/icons/apm.svg">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
-        </action>
+            <action id="BackendLabApm.Open" class="com.backendlab.apm.ide.OpenApmAction" icon="/icons/apm.svg"/>
+            <action id="BackendLabApm.OpenBrowser" class="com.backendlab.apm.ide.OpenInBrowserAction"/>
+            <action id="BackendLabApm.DeleteRecords" class="com.backendlab.apm.ide.DeleteRecordsAction"/>
+        </group>
     </actions>
 </idea-plugin>

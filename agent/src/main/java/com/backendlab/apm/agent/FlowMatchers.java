@@ -1,9 +1,15 @@
 package com.backendlab.apm.agent;
 
+import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.description.annotation.AnnotationDescription;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.matcher.ElementMatcher;
+import net.bytebuddy.utility.JavaModule;
+
+import java.net.URL;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -25,6 +31,8 @@ import static net.bytebuddy.matcher.ElementMatchers.not;
  * 메서드 흐름 대상 고르기.
  * 클래스: 스테레오타입(@Controller, @RestController, @Service, @Repository, @Component, 이를 메타로 단 어노테이션 포함)
  * 또는 추가 패키지. 프레임워크, 프록시, DTO/VO, 예외 클래스는 뺀다.
+ * jar 에서 읽은 클래스(라이브러리, 사내 공통 jar)는 사용자가 직접 넣은 패키지(extra)가 아니면 뺀다.
+ * 프로젝트 클래스는 IDE 실행 시 빌드 폴더(classes)에서, 배포본은 WEB-INF/classes, BOOT-INF/classes 에서 읽힌다.
  * 메서드: 필드 접근자(getter/setter), toString/equals/hashCode, 람다, 추상/네이티브/합성 메서드는 뺀다.
  */
 final class FlowMatchers {
@@ -44,6 +52,44 @@ final class FlowMatchers {
     private static final String[] DTO_SUFFIXES = {"Dto", "DTO", "Vo", "VO", "Entity"};
 
     private FlowMatchers() {
+    }
+
+    static AgentBuilder.RawMatcher raw(final List<String> packages, final List<String> extra) {
+        final ElementMatcher<TypeDescription> types = types(packages);
+        return new AgentBuilder.RawMatcher() {
+            @Override
+            public boolean matches(TypeDescription type, ClassLoader loader, JavaModule module,
+                                   Class<?> redefined, ProtectionDomain domain) {
+                try {
+                    // 위치 검사가 상위 어노테이션을 따라가는 검사보다 싸서 먼저 한다
+                    if (fromLibrary(domain) && !inPackages(type.getName(), extra)) {
+                        return false;
+                    }
+                    return types.matches(type);
+                } catch (Throwable e) {
+                    return false;
+                }
+            }
+        };
+    }
+
+    static boolean fromLibrary(ProtectionDomain domain) {
+        if (domain == null) {
+            return false;
+        }
+        CodeSource cs = domain.getCodeSource();
+        URL url = cs == null ? null : cs.getLocation();
+        return url != null && libraryLocation(url.toString());
+    }
+
+    /** jar/zip 이면 라이브러리. 단 war/jar 안의 WEB-INF/classes, BOOT-INF/classes 는 프로젝트 클래스다 */
+    static boolean libraryLocation(String location) {
+        String s = location.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+        if (s.contains("/web-inf/classes") || s.contains("/boot-inf/classes")) {
+            return false;
+        }
+        return s.endsWith(".jar") || s.endsWith(".zip") || s.contains(".jar!") || s.contains(".zip!")
+                || s.endsWith(".jar/") || s.startsWith("jar:");
     }
 
     static ElementMatcher<TypeDescription> types(final List<String> packages) {

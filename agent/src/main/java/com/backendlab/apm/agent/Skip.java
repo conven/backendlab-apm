@@ -29,6 +29,7 @@ final class Skip implements ElementMatcher<TypeDescription> {
             "org.apache.catalina.core.StandardHostValve",
             "org.springframework.web.servlet.DispatcherServlet",
             "org.springframework.batch.core.job.AbstractJob",
+            "org.springframework.batch.core.repository.support.SimpleJobRepository",
             "org.springframework.scheduling.quartz.QuartzJobBean",
             "org.apache.ibatis.executor.BaseExecutor",
             "org.apache.logging.log4j.core.config.LoggerConfig",

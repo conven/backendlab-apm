@@ -56,6 +56,8 @@ window.APM_KO = {
   'restart': '재시작',
   'batch': '배치',
   'N+1 suspected': 'N+1 의심',
+  'Show all ({n} lines)': '펼치기 ({n}줄)',
+  'Collapse': '접기',
   '{n} pinned requests': '고정한 요청 {n}건',
   '{n} requests selected': '요청 {n}건 선택',
   '{n} errors': '에러 {n}건',

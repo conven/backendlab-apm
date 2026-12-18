@@ -310,7 +310,7 @@
       const d = state.drag, s = state.sel;
       const sig = [w, h, dpr, state.points.length, state.starts.length, $('yMax').value, $('errorsOnly').checked,
         $('showStatic').checked, $('showBatch').checked, $('search').value, state.hover && keyOf(state.hover), state.detailKey,
-        d && [d.x0, d.y0, d.x1, d.y1, d.moved].join(), s && [s.t0, s.t1, s.m0, s.m1, s.top].join()].join('|');
+        d && d.moved, s && [s.t0, s.t1, s.m0, s.m1, s.top].join()].join('|');
       if (sig === state.drawSig) return;
       state.drawSig = sig;
     }
@@ -396,9 +396,9 @@
 
     // 선택 영역
     let rect = null;
+    // 드래그 중인 네모는 캔버스가 아니라 selBox(HTML)로 마우스를 바로 따라 그린다. 그동안 이전 선택 네모는 감춘다
     if (state.drag && state.drag.moved) {
-      const d = state.drag;
-      rect = [Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)];
+      rect = null;
     } else if (state.sel) {
       const s = state.sel;
       const top = s.top ? pad.t : Y(s.m1);
@@ -442,6 +442,17 @@
     return [ev.clientX - rect.left, ev.clientY - rect.top, rect];
   };
 
+  // 드래그 네모: 차트는 0.2초마다 다시 그려서 캔버스에 그리면 늦게 따라온다. 가벼운 HTML 박스로 즉시 그린다
+  const selBox = canvas.parentElement.appendChild(el('div', 'sel-box'));
+  selBox.hidden = true;
+  function showSelBox(d) {
+    selBox.style.left = Math.min(d.x0, d.x1) + 'px';
+    selBox.style.top = Math.min(d.y0, d.y1) + 'px';
+    selBox.style.width = Math.abs(d.x1 - d.x0) + 'px';
+    selBox.style.height = Math.abs(d.y1 - d.y0) + 'px';
+    selBox.hidden = false;
+  }
+
   canvas.addEventListener('mousedown', (ev) => {
     if (ev.button !== 0) return;
     const [x, y] = localPos(ev);
@@ -453,15 +464,21 @@
     const d = state.drag;
     if (!d) return;
     const [x, y] = localPos(ev);
-    d.x1 = x; d.y1 = y;
-    if (Math.abs(x - d.x0) + Math.abs(y - d.y0) > 5) d.moved = true;
-    if (d.moved) { tip.hidden = true; state.hover = null; }
+    // 차트 밖으로 끌어도 네모는 차트 안에서 멈춘다
+    d.x1 = Math.max(0, Math.min(x, canvas.clientWidth)); d.y1 = Math.max(0, Math.min(y, canvas.clientHeight));
+    if (!d.moved && Math.abs(x - d.x0) + Math.abs(y - d.y0) > 5) {
+      d.moved = true;
+      tip.hidden = true; state.hover = null;
+      draw(); // 이전 선택 네모와 마우스 표시를 바로 지운다
+    }
+    if (d.moved) showSelBox(d);
   });
 
   window.addEventListener('mouseup', (ev) => {
     const d = state.drag;
     if (!d) return;
     state.drag = null;
+    selBox.hidden = true;
     const L = state.layout;
     if (!L) return;
     if (d.moved) {
@@ -472,6 +489,7 @@
       const yMax = L.yMax;
       state.listMode = 'sel';
       state.rows = visible().filter((r) => inSel(r, yMax));
+      draw(); // 확정한 네모를 바로 그린다(다음 주기를 기다리지 않는다)
       renderList();
     } else {
       const r = nearest(d.x0, d.y0);
@@ -586,7 +604,7 @@
     const box = $('detail');
     box.textContent = '';
     const d = full.d || { sql: [], log: [] };
-    const sqls = d.sql || [], logs = d.log || [];
+    const sqls = sqlsOf(d), logs = d.log || [];
 
     const head = box.appendChild(el('div', 'd-head'));
     const title = head.appendChild(el('div', 'd-title', (isBatch(r) ? '' : r.m + ' ') + r.u + (r.q ? '?' + r.q : '')));
@@ -712,6 +730,15 @@
     }
   }
 
+  /** 같은 SQL 은 요청 안에서 처음 한 번만 문장이 저장되고 이후는 번호("qr")만 있다. 문장을 채워 돌려준다 */
+  function sqlsOf(d) {
+    const list = (d && d.sql) || [];
+    for (const s of list) {
+      if (s.q == null && s.qr != null && list[s.qr]) s.q = list[s.qr].q;
+    }
+    return list;
+  }
+
   async function fetchRequest(r) {
     try {
       const res = await fetch('/api/request?was=' + encodeURIComponent(r.w) + '&id=' + encodeURIComponent(r.id) + '&ts=' + r.ts, { cache: 'no-store' });
@@ -771,7 +798,7 @@
     if (!sameReq(a, b)) sub.appendChild(el('span', 'warn-text', i18n('Different requests') + ': ' + reqLabel(a) + ' vs ' + reqLabel(b)));
 
     const da = a.d || {}, db = b.d || {};
-    const sqlA = da.sql || [], sqlB = db.sql || [], flowA = da.flow || [], flowB = db.flow || [];
+    const sqlA = sqlsOf(da), sqlB = sqlsOf(db), flowA = da.flow || [], flowB = db.flow || [];
 
     const body = box.appendChild(el('div', 'tab-body'));
     // 한 건끼리는 워밍업 등으로 흔들리므로, 실행이 다르면 각 실행의 같은 요청 전체를 중앙값·평균으로 먼저 보여준다
@@ -966,6 +993,30 @@
     return a;
   }
 
+  const SQL_FOLD_LINES = 8;
+
+  /** 긴 SQL 은 앞 몇 줄만 보이고 펼치기/접기로 전체를 본다 */
+  function sqlText(q) {
+    const text = q || '';
+    const lines = text.split('\n').length;
+    const pre = el('pre', 'code', text);
+    if (lines <= SQL_FOLD_LINES && text.length <= 800) return pre;
+    const wrap = el('div', 'sql-fold folded');
+    wrap.appendChild(pre);
+    const btn = wrap.appendChild(el('button', 'fold-btn'));
+    const label = () => {
+      btn.textContent = wrap.classList.contains('folded')
+        ? i18n('Show all ({n} lines)', { n: lines }) : i18n('Collapse');
+    };
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wrap.classList.toggle('folded');
+      label();
+    });
+    label();
+    return wrap;
+  }
+
   function renderSql(body, sqls, d, r) {
     if (!sqls.length) { body.appendChild(el('div', 'muted', i18n('No SQL in this request.'))); return; }
     // 같은 SQL 이 5회 이상이면 N+1 의심
@@ -1013,7 +1064,7 @@
           });
         });
       }
-      row.appendChild(el('pre', 'code', s.q));
+      row.appendChild(sqlText(s.q));
       if (s.p && s.p.length) {
         const pv = row.appendChild(el('div', 'params'));
         s.p.forEach((v, i) => {
