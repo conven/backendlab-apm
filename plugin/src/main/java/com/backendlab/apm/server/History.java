@@ -59,6 +59,45 @@ final class History {
         return null;
     }
 
+    /** 상세("d") 안의 SQL 문("q")이나 mapper ID("mid")에 needle 이 들어 있는지. needle 은 {@link #norm} 한 값.
+     *  JSON 문자열 안의 따옴표는 이스케이프되므로 "q":" 는 구조에서만 나온다. */
+    static boolean sqlMatches(String line, String needle) {
+        int d = line.indexOf(",\"d\":{");
+        if (d < 0) return false;
+        for (String key : new String[]{"\"q\":\"", "\"mid\":\""}) {
+            for (int i = line.indexOf(key, d); i >= 0; i = line.indexOf(key, i + 1)) {
+                StringBuilder sb = new StringBuilder();
+                int j = i + key.length();
+                for (; j < line.length(); j++) {
+                    char c = line.charAt(j);
+                    if (c == '"') break;
+                    if (c != '\\' || j + 1 >= line.length()) {
+                        sb.append(c);
+                        continue;
+                    }
+                    char e = line.charAt(++j);
+                    if (e == 'u' && j + 4 < line.length()) {
+                        try {
+                            sb.append((char) Integer.parseInt(line.substring(j + 1, j + 5), 16));
+                        } catch (NumberFormatException ex) {
+                            sb.append(' ');
+                        }
+                        j += 4;
+                    } else {
+                        sb.append(e == 'n' || e == 'r' || e == 't' ? ' ' : e);
+                    }
+                }
+                if (norm(sb.toString()).contains(needle)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 검색 비교용: 소문자, 연속 공백은 하나로. */
+    static String norm(String s) {
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ").trim();
+    }
+
     static String id(String line) {
         return str(line, "id");
     }

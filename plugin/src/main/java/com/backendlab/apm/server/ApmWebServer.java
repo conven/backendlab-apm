@@ -118,6 +118,8 @@ public final class ApmWebServer {
                 case "/api/previous" -> previous(ex, query(ex));
                 case "/api/pinned" -> pinned(ex, query(ex));
                 case "/api/same" -> same(ex, query(ex));
+                case "/api/find" -> find(ex, query(ex));
+                case "/api/sqls" -> sqls(ex, query(ex));
                 default -> serveStatic(ex, path);
             }
         } catch (IOException e) {
@@ -284,6 +286,134 @@ public final class ApmWebServer {
         return dirs.resolve(was).map(List::of).orElse(null);
     }
 
+    static final int FIND_MAX = 50_000;
+
+    /** SQL 문·mapper ID 로 찾기: 기간 안에서 상세의 SQL 에 q 가 들어 있는 요청 ID. {"ids":["WAS id/요청 id",...],"truncated":bool} */
+    private void find(HttpExchange ex, Map<String, String> q) throws IOException {
+        long from = parseLong(q.get("from")), to = parseLong(q.get("to"));
+        List<Path> targets = targets(q.get("was"));
+        String needle = q.get("q") == null ? "" : History.norm(q.get("q"));
+        if (targets == null || from <= 0 || to < from || to - from > 32L * 24 * 3600 * 1000
+                || needle.length() < 2 || needle.length() > 200 || needle.chars().anyMatch(Character::isISOControl)) {
+            send(ex, 400, "text/plain", "Bad request");
+            return;
+        }
+        List<String> ids = new ArrayList<>();
+        boolean[] truncated = {false};
+        for (Path d : targets) {
+            String w = d.getFileName().toString();
+            History.range(d, from, to, line -> {
+                if (ids.size() >= FIND_MAX) {
+                    truncated[0] = true;
+                    return;
+                }
+                String id = History.id(line);
+                if (id != null && REQ_ID.matcher(id).matches() && History.sqlMatches(line, needle)) ids.add("\"" + w + "/" + id + "\"");
+            }, line -> { });
+        }
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        send(ex, 200, JSON, "{\"truncated\":" + truncated[0] + ",\"ids\":[" + String.join(",", ids) + "]}");
+    }
+
+    static final int SQLS_MAX = 300_000;
+
+    /** SQL 문장별 모아보기 재료: 기간 안 요청마다 SQL 문장별 횟수·합·최대·에러. 묶기와 정렬은 화면이 고른 요청으로 한다.
+     *  {"truncated":bool,"sqls":[{"q":..,"mid":..}],"rows":[["WAS id/요청 id",문장 번호,횟수,합 ms,최대 ms,에러 수],...]} */
+    private void sqls(HttpExchange ex, Map<String, String> q) throws IOException {
+        long from = parseLong(q.get("from")), to = parseLong(q.get("to"));
+        List<Path> targets = targets(q.get("was"));
+        if (targets == null || from <= 0 || to < from || to - from > 32L * 24 * 3600 * 1000) {
+            send(ex, 400, "text/plain", "Bad request");
+            return;
+        }
+        Map<String, Integer> index = new LinkedHashMap<>();
+        List<String> mids = new ArrayList<>();
+        Map<String, String> resources = new HashMap<>(); // mapper ID -> XML 경로 (상세의 "res")
+        StringBuilder rows = new StringBuilder();
+        int[] count = {0};
+        boolean[] truncated = {false};
+        for (Path d : targets) {
+            String w = d.getFileName().toString();
+            History.range(d, from, to, line -> {
+                if (truncated[0] || !line.contains("\"sql\":[{")) return;
+                String id = History.id(line);
+                if (id == null || !REQ_ID.matcher(id).matches()) return;
+                List<?> list;
+                try {
+                    Object o = MiniJson.parse(line);
+                    Object dd = o instanceof Map<?, ?> m ? m.get("d") : null;
+                    Object sq = dd instanceof Map<?, ?> m2 ? m2.get("sql") : null;
+                    if (!(sq instanceof List<?> l)) return;
+                    list = l;
+                    if (((Map<?, ?>) dd).get("res") instanceof Map<?, ?> res) {
+                        res.forEach((k, v) -> {
+                            if (k instanceof String ks && v instanceof String vs && resources.size() < 10_000) resources.putIfAbsent(ks, vs);
+                        });
+                    }
+                } catch (RuntimeException e) {
+                    return; // 깨진 줄은 건너뛴다
+                }
+                Map<Integer, double[]> per = new LinkedHashMap<>(); // 문장 번호 -> 횟수, 합, 최대, 에러
+                for (Object e : list) {
+                    if (!(e instanceof Map<?, ?> m)) continue;
+                    Object text = m.get("q");
+                    if (text == null && m.get("qr") instanceof Double r && r >= 0 && r < list.size()
+                            && list.get(r.intValue()) instanceof Map<?, ?> first) text = first.get("q");
+                    if (!(text instanceof String t)) continue;
+                    Integer k = index.get(t);
+                    if (k == null) {
+                        k = index.size();
+                        index.put(t, k);
+                        mids.add(m.get("mid") instanceof String mid ? mid : null);
+                    } else if (mids.get(k) == null && m.get("mid") instanceof String mid) {
+                        mids.set(k, mid);
+                    }
+                    double ms = m.get("ms") instanceof Double v ? v : 0;
+                    double[] a = per.computeIfAbsent(k, x -> new double[4]);
+                    a[0]++;
+                    a[1] += ms;
+                    a[2] = Math.max(a[2], ms);
+                    if (m.get("x") != null) a[3]++;
+                }
+                for (Map.Entry<Integer, double[]> e : per.entrySet()) {
+                    if (count[0] >= SQLS_MAX) {
+                        truncated[0] = true;
+                        return;
+                    }
+                    double[] a = e.getValue();
+                    if (count[0]++ > 0) rows.append(',');
+                    rows.append("[\"").append(w).append('/').append(id).append("\",").append(e.getKey()).append(',')
+                            .append((long) a[0]).append(',').append(ms2(a[1])).append(',').append(ms2(a[2])).append(',').append((long) a[3]).append(']');
+                }
+            }, line -> { });
+        }
+        StringBuilder sb = new StringBuilder("{\"truncated\":").append(truncated[0]).append(",\"sqls\":[");
+        int n = 0;
+        for (String t : index.keySet()) {
+            if (n > 0) sb.append(',');
+            sb.append("{\"q\":");
+            str(sb, t);
+            if (mids.get(n) != null) {
+                sb.append(",\"mid\":");
+                str(sb, mids.get(n));
+                String res = resources.get(mids.get(n));
+                if (res != null && res.length() <= 1000) {
+                    sb.append(",\"res\":");
+                    str(sb, res);
+                }
+            }
+            sb.append('}');
+            n++;
+        }
+        sb.append("],\"rows\":[").append(rows).append("]}");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        send(ex, 200, JSON, sb.toString());
+    }
+
+    private static String ms2(double v) {
+        return String.valueOf(Math.round(v * 100) / 100.0);
+    }
+
     /** 같은 URL 의 직전 요청(run=1 이면 재시작 전 실행의 마지막 요청) 전체 줄. */
     private void previous(HttpExchange ex, Map<String, String> q) throws IOException {
         Optional<Path> dir = dirs.resolve(q.get("was"));
@@ -362,6 +492,7 @@ public final class ApmWebServer {
     private static final Pattern MAPPER_ID = Pattern.compile("[\\p{L}\\p{N}_$.-]{1,300}");
     private static final Pattern TYPE = Pattern.compile("[\\p{L}\\p{N}_$.]{1,300}");
     private static final Pattern METHOD = Pattern.compile("[\\p{L}\\p{N}_$<>]{1,200}");
+    private static final Pattern LINE = Pattern.compile("[1-9][0-9]{0,6}");
 
     /** IDE 에서 열기. 열지 못하면 404 (화면에서 안내). */
     private void open(HttpExchange ex, Map<String, String> q) throws IOException {
@@ -372,6 +503,8 @@ public final class ApmWebServer {
             ok = opener.openMapper(q.get("id"), res == null || res.length() > 1000 ? null : res);
         } else if ("method".equals(kind) && valid(TYPE, q.get("c")) && valid(METHOD, q.get("m"))) {
             ok = opener.openMethod(q.get("c"), q.get("m"));
+        } else if ("line".equals(kind) && valid(TYPE, q.get("c")) && valid(METHOD, q.get("m")) && valid(LINE, q.get("line"))) {
+            ok = opener.openLine(q.get("c"), q.get("m"), Integer.parseInt(q.get("line")));
         } else {
             send(ex, 400, "text/plain", "Bad request");
             return;

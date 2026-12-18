@@ -29,6 +29,14 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.8.0</h3>
+            <ul>
+              <li>By SQL: group the SQL of the selected requests by statement with runs, requests, errors, average, max, total time and mapper ID</li>
+              <li>Search finds requests by SQL text and MyBatis mapper ID, not only by URL</li>
+              <li>Click a stack trace line in the Error tab to open that line in the editor</li>
+              <li>The IDE tool window follows the IDE light/dark theme</li>
+              <li>Fixed: long SQL drawn over the detail tabs while scrolling</li>
+            </ul>
             <h3>0.7.0</h3>
             <ul>
               <li>By URL: group the selected requests by URL with count, errors, average, p95, max, total time and SQL</li>

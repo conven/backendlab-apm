@@ -41,6 +41,7 @@ class ApmWebServerTest {
                 "{\"name\":\"my-tomcat\",\"pid\":" + ProcessHandle.current().pid() + ",\"startedAt\":"
                         + ProcessHandle.current().info().startInstant().get().toEpochMilli() + "}\n");
         assertTrue(get("/", "localhost").contains("BackendLab"));
+        assertTrue(get("/?theme=dark", "localhost").contains("BackendLab")); // 도구 창은 테마를 쿼리로 넘긴다
         String icon = get("/favicon.svg", "localhost");
         assertTrue(icon.contains("image/svg+xml") && icon.contains("<svg"), icon);
         String json = get("/api/was", "127.0.0.1");
@@ -136,6 +137,42 @@ class ApmWebServerTest {
     private static String req(String id, long ts, String m, String u, String extra) {
         return "{\"t\":\"req\",\"id\":\"" + id + "\",\"ts\":" + ts + ",\"ms\":5,\"m\":\"" + m + "\",\"u\":\"" + u + "\",\"s\":200"
                 + extra + ",\"d\":{\"sql\":[{\"q\":\"SELECT " + id + "\"}],\"log\":[]}}";
+    }
+
+    @Test
+    void findMatchesSqlTextAndMapperIdOnly() throws Exception {
+        Path d = Files.createDirectories(root.resolve("f"));
+        long t = System.currentTimeMillis() - 60_000;
+        String head = "{\"t\":\"req\",\"id\":\"ID\",\"ts\":" + t + ",\"ms\":5,\"m\":\"GET\",\"s\":200,";
+        Files.writeString(d.resolve(History.day(t) + ".jsonl"),
+                head.replace("ID", "1-1") + "\"u\":\"/a\",\"d\":{\"sql\":[{\"q\":\"SELECT id\\n  FROM   item WHERE note = \\\"x\\\"\"}],\"log\":[]}}\n"
+                        + head.replace("ID", "1-2") + "\"u\":\"/b\",\"d\":{\"sql\":[{\"q\":\"SELECT 1\",\"mid\":\"shop.OrderMapper.findAll\"}],\"log\":[]}}\n"
+                        + head.replace("ID", "1-3") + "\"u\":\"/from-item\",\"q\":\"from item\",\"d\":{\"sql\":[],\"log\":[{\"msg\":\"from item\"}]}}\n");
+        String range = "&from=" + (t - 1000) + "&to=" + (t + 1000);
+        String a = body(get("/api/find?was=f" + range + "&q=from%20%20ITEM", "localhost"));
+        assertTrue(a.contains("\"f/1-1\"") && !a.contains("1-2") && !a.contains("1-3"), a); // 공백·대소문자 무시, URL·쿼리스트링·로그는 대상 아님
+        assertTrue(body(get("/api/find?was=f" + range + "&q=note%20%3D%20%22x%22", "localhost")).contains("f/1-1")); // 이스케이프된 따옴표
+        String b = body(get("/api/find?was=*" + range + "&q=OrderMapper.find", "localhost"));
+        assertTrue(b.contains("\"f/1-2\"") && !b.contains("1-1"), b);
+        assertTrue(get("/api/find?was=f" + range + "&q=x", "localhost").contains("400")); // 너무 짧다
+        assertTrue(get("/api/find?was=nope" + range + "&q=item", "localhost").contains("400"));
+    }
+
+    @Test
+    void sqlsGroupsStatementsPerRequest() throws Exception {
+        Path d = Files.createDirectories(root.resolve("s"));
+        long t = System.currentTimeMillis() - 60_000;
+        String head = "{\"t\":\"req\",\"id\":\"ID\",\"ts\":" + t + ",\"ms\":50,\"m\":\"GET\",\"u\":\"/a\",\"s\":200,";
+        Files.writeString(d.resolve(History.day(t) + ".jsonl"),
+                head.replace("ID", "1-1") + "\"d\":{\"sql\":[{\"o\":1,\"ms\":2.5,\"q\":\"SELECT \\\"a\\\"\\nFROM t\",\"mid\":\"x.M.find\",\"p\":[\"1\"]},"
+                        + "{\"o\":4,\"ms\":7.25,\"qr\":0},{\"o\":9,\"ms\":1,\"q\":\"UPDATE t\",\"x\":\"boom\"}],\"log\":[]}}\n"
+                        + head.replace("ID", "1-2") + "\"d\":{\"sql\":[{\"o\":1,\"ms\":3,\"q\":\"UPDATE t\"}],\"log\":[]}}\n"
+                        + head.replace("ID", "1-3") + "\"d\":{\"sql\":[],\"log\":[]}}\n");
+        String j = body(get("/api/sqls?was=s&from=" + (t - 1000) + "&to=" + (t + 1000), "localhost"));
+        assertTrue(j.contains("\"sqls\":[{\"q\":\"SELECT \\\"a\\\"\\u000aFROM t\",\"mid\":\"x.M.find\"},{\"q\":\"UPDATE t\"}]"), j);
+        assertTrue(j.contains("[\"s/1-1\",0,2,9.75,7.25,0],[\"s/1-1\",1,1,1.0,1.0,1],[\"s/1-2\",1,1,3.0,3.0,0]"), j);
+        assertFalse(j.contains("1-3"), j);
+        assertTrue(get("/api/sqls?was=nope&from=1&to=2", "localhost").contains("400"));
     }
 
     @Test
@@ -244,12 +281,15 @@ class ApmWebServerTest {
             assertTrue(post("/api/open?kind=mapper&id=sample.ItemMapper.findAll&res=sample%2FItemMapper.xml", true, true).contains("200 OK"));
             assertTrue(post("/api/open?kind=method&c=demo.A%24B&m=run", true, true).contains("404"));
             assertTrue(post("/api/open?kind=method&c=a%22b&m=run", true, true).contains("400"));
+            assertTrue(post("/api/open?kind=line&c=demo.A%24B&m=run&line=12", true, true).contains("404"));
+            assertTrue(post("/api/open?kind=line&c=demo.A&m=run&line=0", true, true).contains("400"));
+            assertTrue(post("/api/open?kind=line&c=demo.A&m=run&line=1x", true, true).contains("400"));
             assertTrue(get("/api/open?kind=mapper&id=x.y", "localhost").contains("405") || get("/api/open?kind=mapper&id=x.y", "localhost").contains("404"));
             server = prev;
         } finally {
             s2.stop();
         }
-        assertEquals(java.util.List.of("mapper sample.ItemMapper.findAll sample/ItemMapper.xml", "method demo.A$B run"), calls);
+        assertEquals(java.util.List.of("mapper sample.ItemMapper.findAll sample/ItemMapper.xml", "method demo.A$B run", "method demo.A$B run"), calls);
     }
 
     private static String body(String response) {

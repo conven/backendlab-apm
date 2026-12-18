@@ -42,7 +42,7 @@
   <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
   <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
   <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
-  <input id="search" type="search" placeholder="Filter URL" autocomplete="off">
+  <input id="search" type="search" placeholder="Search URL or SQL" title="URL, SQL text or mapper ID" autocomplete="off">
   <div class="spacer"></div>
   <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
   <select id="lang" class="lang" title="Language">
@@ -90,6 +90,7 @@
           </select>
         </label>
         <button id="groupBtn" class="btn" title="Group the selected requests by URL">By URL</button>
+        <button id="sqlGroupBtn" class="btn" title="Group the SQL of the selected requests by statement">By SQL</button>
         <span class="win-btns" data-pane="list"></span>
       </div>
       <div class="list-scroll"><table id="list" class="list"></table></div>

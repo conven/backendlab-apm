@@ -14,6 +14,7 @@ import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowFactory;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.icons.AllIcons;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
@@ -45,13 +46,13 @@ public final class ApmToolWindowFactory implements ToolWindowFactory, DumbAware 
         JComponent body;
         if (JBCefApp.isSupported()) {
             server.ensureStarted();
-            JBCefBrowser browser = new JBCefBrowser(server.url());
+            JBCefBrowser browser = new JBCefBrowser(pageUrl(server.url()));
             OPEN.add(browser);
             Disposable d = toolWindow.getDisposable();
             Disposer.register(d, browser);
             Disposer.register(d, () -> OPEN.remove(browser));
             group.add(new SimpleAction(ApmBundle.message("toolwindow.reload"), AllIcons.Actions.Refresh,
-                    () -> browser.loadURL(server.url())));
+                    () -> browser.loadURL(pageUrl(server.url()))));
             body = browser.getComponent();
         } else {
             JBLabel label = new JBLabel(ApmBundle.message("toolwindow.noJcef"));
@@ -80,8 +81,25 @@ public final class ApmToolWindowFactory implements ToolWindowFactory, DumbAware 
     /** 포트 변경 후 열린 도구 창을 새 주소로 */
     static void reloadAll(String url) {
         ApplicationManager.getApplication().invokeLater(() -> {
-            for (JBCefBrowser b : OPEN) b.loadURL(url);
+            for (JBCefBrowser b : OPEN) b.loadURL(pageUrl(url));
         });
+    }
+
+    /** 도구 창 화면은 IDE 테마(라이트/다크)를 따른다 */
+    static String theme() {
+        return JBColor.isBright() ? "light" : "dark";
+    }
+
+    static String pageUrl(String serverUrl) {
+        return serverUrl + "?theme=" + theme();
+    }
+
+    /** IDE 테마가 바뀌면 열린 도구 창의 테마만 바꾼다(다시 읽지 않아 선택한 요청이 그대로 남는다) */
+    static void applyTheme() {
+        String js = "window.apmSetTheme && window.apmSetTheme('" + theme() + "')";
+        for (JBCefBrowser b : OPEN) {
+            b.getCefBrowser().executeJavaScript(js, b.getCefBrowser().getURL(), 0);
+        }
     }
 
     private static final class SimpleAction extends AnAction implements DumbAware {

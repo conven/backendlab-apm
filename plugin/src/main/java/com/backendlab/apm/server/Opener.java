@@ -11,6 +11,12 @@ public interface Opener {
      *  @param method 메서드 이름 */
     boolean openMethod(String type, String method);
 
+    /** 스택트레이스 한 줄을 연다. 소스 줄을 못 찾으면 메서드라도 연다.
+     *  @param line 1부터 시작하는 줄 번호 */
+    default boolean openLine(String type, String method, int line) {
+        return openMethod(type, method);
+    }
+
     /** 화면 기본 언어 (en, ko). IDE 언어를 따른다. */
     default String language() {
         return "en";

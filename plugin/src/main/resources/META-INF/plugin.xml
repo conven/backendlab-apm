@@ -190,6 +190,7 @@
 
     <applicationListeners>
         <listener class="com.backendlab.apm.ide.ApmStartupListener" topic="com.intellij.ide.AppLifecycleListener"/>
+        <listener class="com.backendlab.apm.ide.ApmThemeListener" topic="com.intellij.ide.ui.LafManagerListener"/>
     </applicationListeners>
 
     <actions>

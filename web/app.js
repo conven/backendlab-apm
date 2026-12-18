@@ -8,6 +8,15 @@
   const OK = '#2f6fde';
   const ERR = '#e5484d';
   // 에러 빨강과 헷갈리지 않는 WAS 구분 색
+  /** 테마(라이트/다크)에 맞는 색은 CSS 변수에서 읽는다 */
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  /** ?theme=dark|light 이면 그 테마, 없으면 OS 설정을 따른다. IDE 도구 창은 IDE 테마가 바뀔 때 apmSetTheme 를 부른다 */
+  function setTheme(t) {
+    if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme;
+  }
+  setTheme(new URLSearchParams(location.search).get('theme'));
+  window.apmSetTheme = (t) => { setTheme(t); state.drawSig = ''; draw(); }; // state, draw 는 아래에서 정의된다(호출 시점엔 있다)
   const PALETTE = ['#2f6fde', '#0f9d8a', '#8b5cf6', '#f08c00', '#475569', '#7c8b1a', '#0891b2', '#a16207'];
   // 정적 파일 확장자. .html/.do 등은 컨트롤러가 처리하는 경우가 많아 넣지 않는다
   const STATIC_RE = /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot)$/i;
@@ -41,13 +50,15 @@
   const state = {
     was: null, points: [], ids: new Set(), es: null, hover: null, layout: null,
     wasList: [], colors: {},
+    sqlHits: null, sqlQ: '', // SQL 검색 결과 (요청 키), 그 검색어
     paused: null,     // { at } : 멈춘 시각. 이후 들어온 요청은 "새 요청" 으로 센다
     sel: null,        // 드래그로 고른 영역 { t0, t1, m0, m1 } (데이터 좌표)
     drag: null,       // 드래그 중 화면 좌표
     rows: [],         // 목록에 보이는 요청
     listMode: 'sel',  // 'sel' 드래그 선택 | 'pinned' 고정 목록
-    group: false,     // 목록을 URL별 요약으로 본다
-    only: null,       // URL별 요약에서 고른 URL 하나만 본다 (그룹 키)
+    group: null,      // 목록을 요약으로 본다: 'url' URL별, 'sql' SQL별
+    only: null,       // 요약에서 고른 줄의 요청만 본다: { kind: 'url', key } | { kind: 'sql', keys: Set, q }
+    focusSql: null,   // SQL별에서 고른 문장. 상세 SQL 탭에서 강조한다
     detailKey: null,
     fit: false,       // 이력 보기에서 가로축을 요청이 있는 구간에 맞춘다
     detail: null,     // 상세에 띄운 요청 { r, full }
@@ -128,6 +139,7 @@
     state.points = [];
     state.ids.clear();
     state.starts = [];
+    state.sqlHits = null;
     closePanel();
     state.paused = null;
     renderLegend();
@@ -174,6 +186,7 @@
     setConn(false, (data.truncated ? i18n('First {n} requests', { n: data.items.length.toLocaleString() }) + ' · ' : '') + i18n('History'));
     state.drawSig = '';
     updateStats();
+    if ($('search').value.trim()) findSql(0);
   }
 
   function openStream(since) {
@@ -194,6 +207,7 @@
         const cut = state.points.splice(0, state.points.length - MAX_POINTS);
         cut.forEach((r) => state.ids.delete(keyOf(r)));
       }
+      if ($('search').value.trim() && Date.now() - sqlLast > 3000) findSql(0); // 새로 들어온 요청도 SQL 로 찾는다
       updateStats();
     };
     es.onerror = () => {
@@ -216,7 +230,36 @@
     if (!$('showStatic').checked && !r.e && isStatic(r)) return false; // 정적 파일은 기본으로 숨기되 에러는 보인다
     if (!$('showBatch').checked && isBatch(r)) return false;
     const q = $('search').value.trim().toLowerCase();
-    return !q || r.u.toLowerCase().includes(q);
+    return !q || r.u.toLowerCase().includes(q) || (state.sqlHits != null && state.sqlQ === q && state.sqlHits.has(keyOf(r)));
+  }
+
+  // SQL 문·mapper ID 검색: 목록 요약에는 SQL 이 없어서 서버가 기간 안의 상세에서 찾아 준 요청을 URL 일치와 합친다
+  let sqlTimer = 0, sqlSeq = 0, sqlLast = 0;
+  function findSql(delay) {
+    clearTimeout(sqlTimer);
+    sqlTimer = setTimeout(runFindSql, delay);
+  }
+  async function runFindSql() {
+    const q = $('search').value.trim().toLowerCase();
+    const seq = ++sqlSeq;
+    sqlLast = Date.now();
+    if (q.replace(/\s+/g, ' ').length < 2 || !state.was) {
+      if (state.sqlHits) { state.sqlHits = null; state.sqlQ = ''; state.drawSig = ''; refilter(); }
+      return;
+    }
+    const { from, to } = win();
+    let data;
+    try {
+      const res = await fetch('/api/find?was=' + encodeURIComponent(state.was) + '&from=' + Math.floor(from - 60000) + '&to=' + Math.ceil(to + 60000)
+        + '&q=' + encodeURIComponent(q), { cache: 'no-store' });
+      if (!res.ok) return;
+      data = await res.json();
+    } catch (e) { return; }
+    if (seq !== sqlSeq || $('search').value.trim().toLowerCase() !== q) return; // 그새 바꿨다
+    state.sqlHits = new Set(data.ids);
+    state.sqlQ = q;
+    state.drawSig = '';
+    refilter();
   }
 
   function visible() {
@@ -345,7 +388,9 @@
 
     // 축과 눈금
     ctx.font = '11px -apple-system, Segoe UI, sans-serif';
-    ctx.fillStyle = '#6b7280'; ctx.strokeStyle = '#eceef2'; ctx.lineWidth = 1;
+    const C = { muted: cssVar('--muted'), grid: cssVar('--grid'), axis: cssVar('--axis'), live: cssVar('--live'),
+      good: cssVar('--good'), text: cssVar('--text'), ok: cssVar('--ok'), err: cssVar('--err') };
+    ctx.fillStyle = C.muted; ctx.strokeStyle = C.grid; ctx.lineWidth = 1;
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (let i = 0; i <= 5; i++) {
       const v = (yMax / 5) * i, y = Math.round(Y(v)) + 0.5;
@@ -365,7 +410,7 @@
     }
     // WAS 재시작 시점
     ctx.save();
-    ctx.strokeStyle = '#22a559'; ctx.fillStyle = '#15803d'; ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = C.live; ctx.fillStyle = C.good; ctx.setLineDash([3, 3]);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let labelEnd = -Infinity; // 재시작이 몰려 있으면 글자가 겹치지 않게 선만 긋는다
     for (const st of [...state.starts].sort((p, q) => p.ts - q.ts)) {
@@ -378,7 +423,7 @@
       ctx.fillText(label, x + 3, pad.t + 2);
     }
     ctx.restore();
-    ctx.strokeStyle = '#c9ced6';
+    ctx.strokeStyle = C.axis;
     ctx.beginPath(); ctx.moveTo(pad.l + 0.5, pad.t); ctx.lineTo(pad.l + 0.5, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph + 0.5); ctx.stroke();
 
     // 점: 정상 먼저, 에러는 위에 빨갛게. 배치는 네모, Y max 를 넘으면 맨 위에 ▲
@@ -401,7 +446,7 @@
         if (!!r.e !== errPass) continue;
         const selected = inSel(r, yMax);
         ctx.globalAlpha = (errPass ? 0.9 : allMode ? 0.7 : 0.55) * (selected ? 1 : 0.18);
-        ctx.fillStyle = errPass ? ERR : allMode ? (state.colors[r.w] || OK) : OK;
+        ctx.fillStyle = errPass ? C.err : allMode ? (state.colors[r.w] || C.ok) : C.ok;
         mark(r);
       }
     }
@@ -431,7 +476,7 @@
       ctx.strokeStyle = color; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(X(r.ts), r.ms > yMax ? pad.t + 5 : Y(r.ms), rad, 0, Math.PI * 2); ctx.stroke();
     };
-    ring(state.points.find((r) => keyOf(r) === state.detailKey), '#1f2328', 7);
+    ring(state.points.find((r) => keyOf(r) === state.detailKey), C.text, 7);
     ctx.lineWidth = 1;
     placeHover(); // 마우스 표시는 HTML 링으로 바로 따라간다. 축이 움직였으면 위치만 맞춘다
     $('empty').hidden = pts.length > 0;
@@ -513,6 +558,7 @@
       const yMax = L.yMax;
       state.listMode = 'sel';
       state.only = null;
+      state.focusSql = null;
       state.rows = visible().filter((r) => inSel(r, yMax));
       draw(); // 확정한 네모를 바로 그린다(다음 주기를 기다리지 않는다)
       renderList();
@@ -578,17 +624,22 @@
     const showWas = state.was === ALL || pinMode;
     $('panel').hidden = false;
     $('listPane').hidden = false;
-    $('groupBtn').classList.toggle('on', state.group);
-    if (state.group) { renderGroups(sort, showWas); return; }
-    const all = state.only ? state.rows.filter((r) => groupKey(r) === state.only) : state.rows;
+    $('groupBtn').classList.toggle('on', state.group === 'url');
+    $('sqlGroupBtn').classList.toggle('on', state.group === 'sql');
+    $('sqlGroupBtn').hidden = pinMode; // 고정한 요청은 기간 파일 밖(pinned.jsonl)에 있다
+    if (pinMode && state.group === 'sql') state.group = null;
+    if (state.group === 'url') { renderGroups(sort, showWas); return; }
+    if (state.group === 'sql') { renderSqlGroups(sort); return; }
+    const o = state.only;
+    const all = !o ? state.rows : o.kind === 'url' ? state.rows.filter((r) => groupKey(r) === o.key) : state.rows.filter((r) => o.keys.has(keyOf(r)));
     const rows = all.slice().sort((a, b) =>
       sort === 'ts' ? b.ts - a.ts : sort === 'sql' ? (b.st || 0) - (a.st || 0) : b.ms - a.ms);
     const errs = rows.filter((r) => r.e).length;
     const title = $('listTitle');
     title.textContent = '';
-    if (state.only) {
-      const back = title.appendChild(el('button', 'btn back', '← ' + i18n('By URL')));
-      back.addEventListener('click', () => { state.only = null; state.group = true; renderList(); });
+    if (o) {
+      const back = title.appendChild(el('button', 'btn back', '← ' + i18n(o.kind === 'url' ? 'By URL' : 'By SQL')));
+      back.addEventListener('click', () => { state.group = o.kind; state.only = null; state.focusSql = null; renderList(); });
       title.appendChild(document.createTextNode(' '));
     }
     title.appendChild(document.createTextNode(i18n(pinMode ? '{n} pinned requests' : '{n} requests selected', { n: rows.length.toLocaleString() })
@@ -688,7 +739,81 @@
       }
       tr.appendChild(flags);
       tr.title = i18n('Show these requests');
-      tr.addEventListener('click', () => { state.only = g.k; state.group = false; renderList(); });
+      tr.addEventListener('click', () => { state.only = { kind: 'url', key: g.k }; state.group = null; renderList(); });
+      body.appendChild(tr);
+    }
+  }
+
+  /** 고른 요청의 SQL 을 문장별로 묶어 횟수·평균·최대·총 시간을 본다. 줄을 누르면 그 SQL 을 실행한 요청 목록으로 간다 */
+  let sqlCache = null; // { key, data } : 같은 기간이면 다시 읽지 않는다
+  async function renderSqlGroups(sort) {
+    const rows = state.rows;
+    const title = $('listTitle'), table = $('list');
+    table.textContent = '';
+    if (!rows.length) { title.textContent = i18n('{n} requests', { n: 0 }); return; }
+    let from = Infinity, to = 0;
+    for (const r of rows) { if (r.ts < from) from = r.ts; if (r.ts > to) to = r.ts; }
+    const key = state.was + '|' + from + '|' + to;
+    let data = sqlCache && sqlCache.key === key ? sqlCache.data : null;
+    if (!data) {
+      title.textContent = i18n('Loading…');
+      try {
+        const res = await fetch('/api/sqls?was=' + encodeURIComponent(state.was) + '&from=' + from + '&to=' + to, { cache: 'no-store' });
+        if (!res.ok) throw new Error(res.status);
+        data = await res.json();
+      } catch (e) { if (state.rows === rows) title.textContent = i18n('Load failed'); return; }
+      sqlCache = { key, data };
+      if (state.group !== 'sql' || state.rows !== rows) return; // 그새 바꿨다
+      table.textContent = '';
+    }
+    const keys = new Set(rows.map(keyOf));
+    const m = new Map();
+    for (const [k, i, n, total, max, err] of data.rows) {
+      if (!keys.has(k)) continue;
+      let g = m.get(i);
+      if (!g) m.set(i, g = { s: data.sqls[i], n: 0, total: 0, max: 0, err: 0, reqs: new Set() });
+      g.n += n; g.total += total; g.err += err; g.reqs.add(k);
+      if (max > g.max) g.max = max;
+    }
+    const groups = [...m.values()].map((g) => Object.assign(g, { avg: g.total / g.n, per: g.n / g.reqs.size }))
+      .sort((a, b) => sort === 'total' || sort === 'ts' ? b.total - a.total : sort === 'sql' ? b.n - a.n : b.max - a.max);
+    const reqs = new Set(); groups.forEach((g) => g.reqs.forEach((k) => reqs.add(k)));
+    title.textContent = i18n('{n} SQL statements', { n: groups.length.toLocaleString() }) + ' · '
+      + i18n('{n} requests', { n: reqs.size.toLocaleString() }) + (data.truncated ? ' · ' + i18n('partial (too many)') : '');
+    const head = el('tr');
+    ['SQL', 'Runs', 'Requests', 'Errors', 'Avg', 'Max', 'Total', ''].forEach((c) => {
+      const th = el('th', null, i18n(c));
+      if (c === 'Total') th.title = i18n('Runs × average: where the time went');
+      head.appendChild(th);
+    });
+    table.appendChild(el('thead')).appendChild(head);
+    const body = table.appendChild(el('tbody'));
+    for (const g of groups.slice(0, MAX_LIST)) {
+      const tr = el('tr', g.err ? 'err' : '');
+      const q = tr.appendChild(el('td', 'url sql-cell'));
+      const text = q.appendChild(el('div', 'sql-one', g.s.q.replace(/\s+/g, ' ').trim()));
+      text.title = g.s.q.length > 2000 ? g.s.q.slice(0, 2000) + '…' : g.s.q;
+      if (g.s.mid) q.appendChild(el('div', 'sql-mid')).appendChild(midLink(g.s.mid, g.s.res));
+      tr.appendChild(el('td', 'num', g.n.toLocaleString()));
+      tr.appendChild(el('td', 'num', g.reqs.size.toLocaleString()));
+      tr.appendChild(el('td', 'num' + (g.err ? ' err-text' : ''), g.err ? g.err.toLocaleString() : ''));
+      tr.appendChild(el('td', 'num', fmtMs(g.avg)));
+      tr.appendChild(el('td', 'num', fmtMs(g.max)));
+      tr.appendChild(el('td', 'num', fmtMs(g.total)));
+      const flags = el('td');
+      if (g.per >= N_PLUS_ONE) {
+        const b = flags.appendChild(el('span', 'badge warn', '× ' + (Math.round(g.per * 10) / 10)));
+        b.title = i18n('Runs per request on average (N+1 suspected)');
+      }
+      tr.appendChild(flags);
+      tr.title = i18n('Show the requests that ran this SQL');
+      tr.addEventListener('click', () => {
+        state.only = { kind: 'sql', keys: g.reqs };
+        state.focusSql = g.s.q;
+        state.group = null;
+        state.detailKey = null;
+        renderList();
+      });
       body.appendChild(tr);
     }
   }
@@ -745,7 +870,8 @@
       ['log', i18n('Logs') + ' (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
       ['err', i18n('Error'), () => renderError(body, d.err)],
     ];
-    const pick = flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
+    const bySql = sqls.some(sqlHit) && (state.focusSql != null || !r.u.toLowerCase().includes(state.sqlQ)); // SQL 로 찾은 요청이면 SQL 탭부터
+    const pick = bySql ? 'sql' : flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
     const buttons = {};
     const show = (id) => {
       Object.keys(buttons).forEach((k) => buttons[k].classList.toggle('on', k === id));
@@ -798,6 +924,7 @@
   }
   const openMapper = (mid, res) => openInIde({ kind: 'mapper', id: mid, res: res || '' }, mid);
   const openMethod = (c, m) => openInIde({ kind: 'method', c, m }, c.split('.').pop() + '.' + m);
+  const openLine = (c, m, line) => openInIde({ kind: 'line', c, m, line }, c.split('.').pop() + ':' + line);
 
   function showPinned() {
     pause();
@@ -1137,6 +1264,11 @@
     return wrap;
   }
 
+  /** 검색창의 SQL 검색어가 들어 있는 SQL 인지 (서버 검색과 같은 비교: 소문자, 공백 하나로) */
+  const normQ = (v) => (v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const sqlHit = (s) => (state.focusSql != null && s.q === state.focusSql)
+    || (!!state.sqlQ && (normQ(s.q).includes(normQ(state.sqlQ)) || normQ(s.mid).includes(normQ(state.sqlQ))));
+
   function renderSql(body, sqls, d, r) {
     if (!sqls.length) { body.appendChild(el('div', 'muted', i18n('No SQL in this request.'))); return; }
     // 같은 SQL 이 5회 이상이면 N+1 의심
@@ -1165,7 +1297,7 @@
     const res = d.res || {};
     for (const s of sqls) {
       const slow = s.ms >= Math.max(10, slowCut) || s.ms >= total * 0.3;
-      const row = body.appendChild(el('div', 'sql-row' + (s.x ? ' err' : slow ? ' slow' : '')));
+      const row = body.appendChild(el('div', 'sql-row' + (s.x ? ' err' : slow ? ' slow' : '') + (sqlHit(s) ? ' hit' : '')));
       const meta = row.appendChild(el('div', 'sql-meta'));
       meta.appendChild(el('span', 'dur', fmtMs(s.ms)));
       const bar = meta.appendChild(el('span', 'dbar'));
@@ -1454,7 +1586,29 @@
     if (!err) { body.appendChild(el('div', 'muted', i18n('No error.'))); return; }
     if (err.handled) body.appendChild(el('div', 'banner err', i18n('Handled by the application (the response status may still be 200).')));
     body.appendChild(el('div', 'err-type', err.type + (err.msg ? ': ' + err.msg : '')));
-    body.appendChild(el('pre', 'stack', err.stack || ''));
+    body.appendChild(stackPre(err.stack || ''));
+  }
+
+  // "at pkg.Cls.method(Cls.java:12)" 줄은 눌러서 IntelliJ 에서 그 줄을 연다. 라이브러리 줄은 흐리게.
+  const FRAME = /^(\s*at\s+(?:[\w.$@-]+\/)*)([\p{L}\p{N}_$.]+)\.([\p{L}\p{N}_$<>]+)\(([^():]+\.java):(\d{1,7})\)(.*)$/u;
+  const LIB_FRAME = /^(java|javax|jakarta|jdk|sun|com\.sun|org\.springframework|org\.apache|org\.hibernate|org\.mybatis|org\.eclipse|com\.zaxxer|io\.netty|reactor|kotlin|net\.bytebuddy|com\.fasterxml|ch\.qos|org\.slf4j|com\.backendlab\.apm)\./;
+  function stackPre(text) {
+    const pre = el('pre', 'stack');
+    text.split('\n').forEach((ln, i) => {
+      if (i) pre.appendChild(document.createTextNode('\n'));
+      const m = FRAME.exec(ln);
+      if (!m) { pre.appendChild(document.createTextNode(ln)); return; }
+      const [, pre1, c, meth, file, line, rest] = m;
+      const lib = LIB_FRAME.test(c);
+      pre.appendChild(document.createTextNode(pre1 + c + '.' + meth + '('));
+      const a = el('a', 'link frame' + (lib ? ' lib' : ''), file + ':' + line);
+      a.href = '#';
+      a.title = i18n('Open in IntelliJ');
+      a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openLine(c, meth, line); });
+      pre.appendChild(a);
+      pre.appendChild(document.createTextNode(')' + rest));
+    });
+    return pre;
   }
 
   const shortLogger = (n) => {
@@ -1593,9 +1747,17 @@
   $('errorsOnly').addEventListener('change', refilter);
   remember('showStatic', 'apm.showStatic');
   remember('showBatch', 'apm.showBatch');
-  $('search').addEventListener('input', refilter);
+  $('search').addEventListener('input', () => { refilter(); findSql(300); });
   $('sort').addEventListener('change', renderList);
-  $('groupBtn').addEventListener('click', () => { state.group = !state.group; state.only = null; renderList(); });
+  // OS 다크 모드가 바뀌면 캔버스도 다시 그린다 (CSS 는 알아서 바뀐다)
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const redraw = () => { state.drawSig = ''; draw(); };
+    if (mq.addEventListener) mq.addEventListener('change', redraw); else if (mq.addListener) mq.addListener(redraw);
+  }
+  const toggleGroup = (g) => { state.group = state.group === g ? null : g; state.only = null; state.focusSql = null; renderList(); };
+  $('groupBtn').addEventListener('click', () => toggleGroup('url'));
+  $('sqlGroupBtn').addEventListener('click', () => toggleGroup('sql'));
   $('liveBtn').addEventListener('click', backToLive);
   $('fitBtn').addEventListener('click', () => {
     state.fit = !state.fit;

@@ -65,6 +65,14 @@ final class IdeOpener implements Opener {
         return true;
     }
 
+    @Override
+    public boolean openLine(String type, String method, int line) {
+        Target t = find(p -> findLine(p, type, line));
+        if (t == null) return openMethod(type, method); // 소스가 없는 라이브러리 클래스 등
+        navigate(t);
+        return true;
+    }
+
     private interface Finder {
         Target find(Project p) throws IOException;
     }
@@ -182,5 +190,26 @@ final class IdeOpener implements Opener {
         PsiMethod[] ms = "<init>".equals(method) ? cls.getConstructors() : cls.findMethodsByName(method, true);
         Navigatable nav = ms.length > 0 ? ms[0] : cls;
         return new Target(p, null, 0, nav);
+    }
+
+    /** 스택트레이스의 클래스 이름으로 소스 파일을 찾아 그 줄로 간다. 중첩·익명 클래스는 바깥 클래스 파일에 있다. */
+    private static Target findLine(Project p, String type, int line) {
+        int d = type.indexOf('$');
+        String outer = d > 0 ? type.substring(0, d) : type;
+        JavaPsiFacade jpf = JavaPsiFacade.getInstance(p);
+        PsiClass cls = jpf.findClass(outer, GlobalSearchScope.projectScope(p));
+        if (cls == null) cls = jpf.findClass(outer, GlobalSearchScope.allScope(p));
+        if (cls == null) return null;
+        var src = cls.getNavigationElement(); // 라이브러리면 첨부된 소스, 없으면 .class
+        if (src.getContainingFile() == null) return null;
+        VirtualFile file = src.getContainingFile().getVirtualFile();
+        if (file == null || !"java".equals(file.getExtension())) return null;
+        Document doc = FileDocumentManager.getInstance().getDocument(file);
+        if (doc == null || doc.getLineCount() == 0) return null;
+        int l = Math.min(Math.max(line, 1), doc.getLineCount()) - 1;
+        int off = doc.getLineStartOffset(l);
+        CharSequence cs = doc.getCharsSequence();
+        while (off < doc.getLineEndOffset(l) && Character.isWhitespace(cs.charAt(off))) off++;
+        return new Target(p, file, off, null);
     }
 }
