@@ -71,6 +71,19 @@ class Tomcat9AgentTest {
                             s.selectList("demo.findLong", new HashMap<String, Object>());
                         }
                         break;
+                    case "/http-legacy":
+                        // Apache HttpClient 4, OkHttp 3 (okhttp3.RealCall)
+                        String base = "http://127.0.0.1:" + port;
+                        try (org.apache.http.impl.client.CloseableHttpClient http = org.apache.http.impl.client.HttpClients.createDefault();
+                             org.apache.http.client.methods.CloseableHttpResponse r = http.execute(
+                                     new org.apache.http.client.methods.HttpGet(base + "/app/callee?via=apache4"))) {
+                            org.apache.http.util.EntityUtils.consume(r.getEntity());
+                        }
+                        try (okhttp3.Response r = new okhttp3.OkHttpClient().newCall(new okhttp3.Request.Builder()
+                                .url(base + "/app/s500?via=okhttp3").build()).execute()) {
+                            r.code();
+                        }
+                        break;
                     case "/log":
                         log.info("hello {}", "log4j");
                         log.error("failed", new IllegalArgumentException("bad arg"));
@@ -159,6 +172,15 @@ class Tomcat9AgentTest {
         assertTrue(r.contains("\"lv\":\"INFO\",\"lg\":\"demo.web\",\"msg\":\"hello log4j\""), r);
         assertTrue(r.contains("\"lv\":\"ERROR\"") && r.contains("java.lang.IllegalArgumentException: bad arg"), r);
         assertFalse(r.contains("not enabled") || r.contains("not in a request"), r);
+    }
+
+    @Test
+    void recordsApache4AndOkHttp3Calls() throws Exception {
+        assertEquals(200, get("/app/http-legacy"));
+        String r = Records.await("/app/http-legacy");
+        assertTrue(r.contains("\"hc\":2,"), r);
+        assertTrue(r.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/callee?via=apache4\",\"s\":200"), r);
+        assertTrue(r.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/s500?via=okhttp3\",\"s\":500"), r);
     }
 
     private static int get(String path) throws Exception {

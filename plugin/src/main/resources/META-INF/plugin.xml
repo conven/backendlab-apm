@@ -5,7 +5,7 @@
 
     <description><![CDATA[
     <p><b>BackendLab APM</b> is a local APM for Java web development. Start Tomcat or Spring Boot from IntelliJ IDEA
-    the way you always do, and see every request with its response time, SQL, logs, errors and method flow.
+    the way you always do, and see every request with its response time, SQL, outgoing HTTP calls, logs, errors and method flow.
     No VM options to type, no server to install, no account. Everything stays on your PC.</p>
 
     <h3>Getting started</h3>
@@ -43,6 +43,8 @@
       <li><b>SQL</b>: every statement in order with its time, the MyBatis mapper ID, and the bind values.
           "Copy SQL with values" puts a runnable statement on the clipboard. Long statements are folded.</li>
       <li><b>N+1 detection</b>: the same statement run 5 times or more in one request is flagged.</li>
+      <li><b>HTTP</b>: outgoing calls made with RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp or Feign,
+          with method, URL, status and time, under the method that made the call.</li>
       <li><b>Logs</b>: Logback and Log4j2 lines written by the request thread only.</li>
       <li><b>Error</b>: the exception and stack trace, including exceptions handled by Spring MVC that still return 200.
           Click a <code>File.java:line</code> in the stack trace to open that line.</li>
@@ -54,7 +56,7 @@
           or with a pinned request.</li>
       <li>When the server was restarted, the median, average and p95 of each run are shown first,
           so one warm-up request does not mislead you.</li>
-      <li>See the change in total time, SQL count and time per statement, and time per method.</li>
+      <li>See the change in total time, SQL count and time per statement, outgoing HTTP calls, and time per method.</li>
       <li>Pin a request to keep it as a baseline. Pinned requests are kept after the history period.</li>
     </ul>
 
@@ -88,7 +90,7 @@
       <li>Records are written to <code>~/.backendlab-apm</code> on your PC. Nothing is sent over the network.</li>
       <li>The dashboard listens on 127.0.0.1 only and checks the Host and Origin headers.</li>
       <li>The agent never stops your application: if it fails, the application runs as usual.</li>
-      <li>Per request it keeps up to 500 SQL statements, 1,000 methods and 1,000 log lines and counts the rest.</li>
+      <li>Per request it keeps up to 500 SQL statements, 500 HTTP calls, 1,000 methods and 1,000 log lines and counts the rest.</li>
       <li>This plugin is for local development. Do not attach it to production servers.</li>
     </ul>
 
@@ -96,13 +98,13 @@
     <ul>
       <li>Applications started by Gradle tasks such as <code>bootRun</code> or <code>tomcatRun</code>
           (the IDE does not start that JVM; the plugin shows a notice).</li>
-      <li>Work on other threads (async), outgoing HTTP calls, WebFlux, and servers other than Tomcat.</li>
+      <li>Work on other threads (async), WebClient and the JDK's own HTTP clients, WebFlux, and servers other than Tomcat.</li>
     </ul>
 
     <p>The user interface is available in English and Korean and follows the IDE language.
     The IDE tool window follows the light or dark IDE theme.</p>
 
-    <p><b>Developed by <a href="https://backend-lab.com">BackendLab</a></b><br/>
+    <p><b>Developed by 구제근 · <a href="https://backend-lab.com">BackendLab</a></b><br/>
     Source code: <a href="https://github.com/conven/backendlab-apm">GitHub</a><br/>
     Found a bug or have a suggestion? Please open an
     <a href="https://github.com/conven/backendlab-apm/issues">issue</a> or email
@@ -111,7 +113,7 @@
     <hr>
     <h2>한국어</h2>
     <p><b>BackendLab APM</b>은 Java 웹 개발용 로컬 APM입니다. 평소처럼 IntelliJ IDEA에서 Tomcat이나 Spring Boot를 실행하면
-    요청마다 응답시간, SQL, 로그, 에러, 메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 모든 데이터는 내 PC에만 남습니다.</p>
+    요청마다 응답시간, SQL, 외부 HTTP 호출, 로그, 에러, 메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 모든 데이터는 내 PC에만 남습니다.</p>
 
     <h3>시작하기</h3>
     <ol>
@@ -143,6 +145,8 @@
           프로젝트 패키지의 클래스). 느린 메서드와 예외가 난 메서드를 강조하고, SQL과 경고 로그를 실행한 메서드 아래에 보여줍니다.</li>
       <li><b>SQL</b>: 실행 순서대로 시간, MyBatis mapper ID, 바인드 값을 보여줍니다. "값 넣은 SQL 복사"로 바로 실행할 수 있는 SQL을 복사하고, 긴 SQL은 접어서 보여줍니다.</li>
       <li><b>N+1 의심</b>: 한 요청에서 같은 SQL이 5번 이상 실행되면 표시합니다.</li>
+      <li><b>HTTP</b>: RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign으로 부른 외부 API를
+          메서드, URL, 상태 코드, 시간과 함께 호출한 메서드 아래에 보여줍니다.</li>
       <li><b>로그</b>: 그 요청을 처리한 스레드의 Logback, Log4j2 로그만 보여줍니다.</li>
       <li><b>에러</b>: 예외와 스택 트레이스. Spring MVC가 처리해 200으로 응답한 예외도 에러로 표시합니다.
           스택 트레이스의 <code>파일.java:줄</code>을 누르면 그 줄이 열립니다.</li>
@@ -152,7 +156,7 @@
     <ul>
       <li>같은 URL의 직전 요청, 서버 재시작 전 마지막 요청, 고정(📌)한 요청과 비교합니다.</li>
       <li>재시작 전후를 비교하면 각 실행의 중앙값, 평균, p95를 먼저 보여줘서 워밍업 한 건에 속지 않습니다.</li>
-      <li>전체 소요시간, SQL 문장별 횟수와 시간, 메서드별 시간의 변화를 나란히 봅니다.</li>
+      <li>전체 소요시간, SQL 문장별 횟수와 시간, 외부 HTTP 호출, 메서드별 시간의 변화를 나란히 봅니다.</li>
       <li>기준으로 삼을 요청은 고정해 둡니다. 고정한 요청은 보관 기간이 지나도 남습니다.</li>
     </ul>
 
@@ -185,17 +189,17 @@
       <li>기록은 내 PC의 <code>~/.backendlab-apm</code>에만 저장하고 외부로 보내지 않습니다.</li>
       <li>화면 서버는 127.0.0.1에서만 접속을 받고 Host, Origin 헤더를 검사합니다.</li>
       <li>에이전트가 실패해도 애플리케이션은 평소처럼 실행됩니다.</li>
-      <li>요청당 SQL 500건, 메서드 1,000건, 로그 1,000줄까지 저장하고 나머지는 건수만 셉니다.</li>
+      <li>요청당 SQL 500건, HTTP 호출 500건, 메서드 1,000건, 로그 1,000줄까지 저장하고 나머지는 건수만 셉니다.</li>
       <li>로컬 개발용입니다. 운영 서버에 붙이지 마세요.</li>
     </ul>
 
     <h3>아직 지원하지 않는 것</h3>
     <ul>
       <li>Gradle 작업(<code>bootRun</code>, <code>tomcatRun</code> 등)으로 띄운 애플리케이션. IDE가 JVM을 직접 만들지 않아서이며, 실행할 때 안내를 띄웁니다.</li>
-      <li>다른 스레드(비동기) 작업, 외부 HTTP 호출, WebFlux, Tomcat 외 서버.</li>
+      <li>다른 스레드(비동기) 작업, WebClient와 JDK 기본 HTTP 클라이언트, WebFlux, Tomcat 외 서버.</li>
     </ul>
 
-    <p><b>개발: <a href="https://backend-lab.com">백엔드랩(BackendLab)</a></b><br/>
+    <p><b>만든 사람: 구제근 · <a href="https://backend-lab.com">백엔드랩(BackendLab)</a></b><br/>
     소스 코드: <a href="https://github.com/conven/backendlab-apm">GitHub</a><br/>
     버그 제보·기능 제안은 <a href="https://github.com/conven/backendlab-apm/issues">GitHub 이슈</a>나
     <a href="mailto:koojaeken@gmail.com">koojaeken@gmail.com</a>으로 보내 주세요.</p>

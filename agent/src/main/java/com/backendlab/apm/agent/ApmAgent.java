@@ -1,6 +1,11 @@
 package com.backendlab.apm.agent;
 
+import com.backendlab.apm.agent.advice.Apache4HttpAdvice;
+import com.backendlab.apm.agent.advice.Apache5HttpAdvice;
 import com.backendlab.apm.agent.advice.BindAdvice;
+import com.backendlab.apm.agent.advice.FeignHttpAdvice;
+import com.backendlab.apm.agent.advice.OkHttpAdvice;
+import com.backendlab.apm.agent.advice.SpringHttpAdvice;
 import com.backendlab.apm.agent.advice.ExecuteAdvice;
 import com.backendlab.apm.agent.advice.FlowAdvice;
 import com.backendlab.apm.agent.advice.HandledErrorAdvice;
@@ -117,6 +122,20 @@ public final class ApmAgent {
                 .transform(advice(Log4jAdvice.class, named("log")
                         .and(takesArgument(0, named("org.apache.logging.log4j.core.LogEvent")))
                         .and(takesArguments(1).or(takesArguments(2)))))
+                // 외부 HTTP 호출. 겹치면(RestTemplate 안의 Apache HttpClient 등) 가장 바깥만 기록한다
+                .type(named("org.springframework.http.client.AbstractClientHttpRequest"))
+                .transform(advice(SpringHttpAdvice.class, named("execute").and(takesArguments(0))))
+                .type(namedOneOf("org.apache.http.impl.client.InternalHttpClient",
+                        "org.apache.http.impl.client.MinimalHttpClient"))
+                .transform(advice(Apache4HttpAdvice.class, named("doExecute").and(takesArguments(3))))
+                .type(namedOneOf("org.apache.hc.client5.http.impl.classic.InternalHttpClient",
+                        "org.apache.hc.client5.http.impl.classic.MinimalHttpClient"))
+                .transform(advice(Apache5HttpAdvice.class, named("doExecute").and(takesArguments(3))))
+                .type(namedOneOf("okhttp3.RealCall", "okhttp3.internal.connection.RealCall"))
+                .transform(advice(OkHttpAdvice.class, named("execute").and(takesArguments(0))))
+                // Feign 12 이하는 Client.Default, 13 이상은 DefaultClient 에 구현이 있다
+                .type(namedOneOf("feign.Client$Default", "feign.DefaultClient"))
+                .transform(advice(FeignHttpAdvice.class, named("execute").and(takesArguments(2))))
                 // 배치
                 .type(declaresMethod(isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))))
                 .transform(advice(ScheduledAdvice.class, isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))

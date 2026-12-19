@@ -138,6 +138,7 @@ canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
 .dbar { flex: 0 0 120px; height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; }
 .dbar i { display: block; height: 100%; background: var(--ok); }
 .sql-row.slow .dbar i { background: #f08c00; }
+.http-line { margin-top: 4px; font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; word-break: break-all; }
 .sql-meta .copy { margin-left: auto; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--card); color: var(--text); cursor: pointer; }
 .sql-meta .copy:hover { background: var(--hover); }

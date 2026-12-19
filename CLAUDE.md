@@ -77,20 +77,21 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | SQL | `prepareStatement`, `prepareCall`, `execute*` | 커넥션 풀 래퍼 중복은 호출 깊이로 제거 |
 | 바인드 값 | `PreparedStatement.set*(int, …)`, `clearParameters` | 기본 켜짐(사용자 결정). 에이전트 인자 `bind=false`로 끈다(플러그인 설정에서 넘김). 끄면 계측하지 않는다. 값 200자, 이진/스트림은 `(binary)`. 화면에 "값 넣은 SQL 복사" |
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
+| 외부 HTTP | Spring `AbstractClientHttpRequest.execute()`(RestTemplate, RestClient), Apache HttpClient 4/5 `InternalHttpClient`·`MinimalHttpClient.doExecute`, OkHttp `RealCall.execute()`(3.x `okhttp3.RealCall`, 4.x 이상 `okhttp3.internal.connection.RealCall`), Feign `Client$Default`·`DefaultClient.execute`(13 이상은 DefaultClient) | 겹치면(RestTemplate 안의 HttpClient 등) 호출 깊이로 가장 바깥만. `d.http`에 메서드·URL·상태·시간·`f`, 요약 `hc`(건수)·`ht`(시간). 응답 상태를 읽은 시점까지를 시간으로 잰다(HttpURLConnection은 상태를 읽을 때 응답을 기다림). WebClient(비동기), JDK `HttpURLConnection`·`java.net.http.HttpClient`(부트스트랩 클래스) 직접 호출은 제외 |
 | 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시. Spring Batch는 스텝이 실패해도 예외 없이 FAILED로 끝나므로 잡 상태로 에러를 정하고, 잡 저장소(`SimpleJobRepository`) 안의 메타데이터 SQL은 남기지 않는다 |
 | 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, 에이전트 인자 `flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. jar에서 읽은 클래스(라이브러리, 사내 공통 jar)는 빼고 빌드 폴더·`WEB-INF/classes`·`BOOT-INF/classes`(Spring Boot 3.2+ fat jar의 `jar:nested:…/!BOOT-INF/classes/!/` 포함)의 프로젝트 클래스만 넣는다. 어노테이션 없는 클래스는 `packages=`(프로젝트 자동, jar 제외)와 `extra=`(사용자가 넣은 패키지, jar 안도 포함)로 추가한다. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
 
-위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses), Spring Batch 5.2(실제 JobRepository + H2)는 테스트로 확인했다.
+위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), 외부 HTTP(RestTemplate 기본·HttpClient 5 경유, HttpClient 4/5, OkHttp 3/5, Feign 13), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses), Spring Batch 5.2(실제 JobRepository + H2)는 테스트로 확인했다.
 
 필수 규칙:
 
 - 계측 코드의 예외를 앱으로 전파하지 않는다. 에이전트가 실패해도 WAS는 기동해야 한다.
 - 요청이 끝나면 ThreadLocal을 반드시 지운다.
 - 클래스에 필드나 메서드를 추가하지 않는다. 디버그 핫스왑을 유지하기 위해서다.
-- 요청당 상한을 둔다: SQL 500건, 메서드 1,000건, 로그 1,000줄. 넘으면 건수만 센다.
+- 요청당 상한을 둔다: SQL 500건, HTTP 호출 500건, 메서드 1,000건, 로그 1,000줄. 넘으면 건수만 센다.
 - WAS 기동을 늦추지 않는다: 라이브러리 패키지는 이름으로 먼저 건너뛰고(`Skip`, 계측 지점만 예외), 타입 정보는 클래스로더별로 캐시한다(`TypeCache`). 클래스마다 콘솔 로그를 찍지 않는다. 커넥션 풀은 건너뛰어도 드라이버가 계측되어 SQL은 한 번만 기록된다.
 
-1차 제외: 비동기 스레드, 외부 HTTP 호출, WebFlux, Tomcat 외 WAS, 운영 서버.
+1차 제외: 비동기 스레드(WebClient 포함), JDK 기본 HTTP 클라이언트 직접 호출, WebFlux, Tomcat 외 WAS, 운영 서버.
 
 ## 화면
 
@@ -106,9 +107,9 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 - 에러 탭의 스택트레이스 `파일.java:줄`을 누르면 IDE에서 그 줄을 연다(`kind=line`, 중첩 클래스는 바깥 클래스 파일, 소스가 없으면 메서드로). 라이브러리 줄은 흐리게
 - 이력 보기의 "데이터 구간만": 가로축을 요청이 있는 구간(양옆 3%, 최소 1분)으로 좁힌다
 - 드래그하거나 과거를 고르면 차트를 멈추고 "새 요청 N건"을 표시한다. 누르면 실시간으로 돌아간다.
-- 상세 탭: 흐름(메서드 트리, 느린 곳과 에러 위치 강조), SQL, 로그, 에러
+- 상세 탭: 흐름(메서드 트리, 느린 곳과 에러 위치 강조, SQL·HTTP·경고 로그는 실행한 메서드 아래), SQL, HTTP(외부 호출이 있는 요청만, 400 이상·예외는 빨갛게, 부른 메서드 ↗), 로그, 에러
 - 같은 SQL이 5회 이상이면 "N+1 의심"을 표시한다.
-- 비교: 상세에서 "직전 요청과 비교", "재시작 전과 비교"(같은 메서드+URL, 다른 pid), "고정한 요청과 비교". 실행이 다르면 같은 URL 전체의 중앙값·평균·p95(`/api/same`)를 먼저 보이고(각 실행에 3건 이상이면 첫 요청은 워밍업이라 뺀다), 두 요청의 소요시간, SQL 문장별 횟수·시간, 메서드별 시간을 전/후/변화로 보여준다
+- 비교: 상세에서 "직전 요청과 비교", "재시작 전과 비교"(같은 메서드+URL, 다른 pid), "고정한 요청과 비교". 실행이 다르면 같은 URL 전체의 중앙값·평균·p95(`/api/same`)를 먼저 보이고(각 실행에 3건 이상이면 첫 요청은 워밍업이라 뺀다), 두 요청의 소요시간, SQL 문장별 횟수·시간, 외부 HTTP(메서드+URL 쿼리 제외별), 메서드별 시간을 전/후/변화로 보여준다
 - 이력: 기간을 고르면 `/api/history`로 한 번에 읽고, 재시작 시점을 초록 점선으로 표시한다
 - mapper ID와 흐름의 메서드(↗)를 누르면 `POST /api/open`(Origin + `X-APM` 헤더 검사)으로 플러그인이 열린 프로젝트에서 찾아 연다. XML은 resource 경로 → 파일 이름 → namespace 순으로 찾고, 소스(`/src/`)를 빌드 결과보다 먼저 연다
 - 영어 기본, 한국어 지원

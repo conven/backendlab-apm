@@ -33,7 +33,17 @@ final class Skip implements ElementMatcher<TypeDescription> {
             "org.springframework.scheduling.quartz.QuartzJobBean",
             "org.apache.ibatis.executor.BaseExecutor",
             "org.apache.logging.log4j.core.config.LoggerConfig",
-            "ch.qos.logback.classic.Logger"));
+            "ch.qos.logback.classic.Logger",
+            // 외부 HTTP 호출
+            "org.springframework.http.client.AbstractClientHttpRequest",
+            "org.apache.http.impl.client.InternalHttpClient",
+            "org.apache.http.impl.client.MinimalHttpClient",
+            "org.apache.hc.client5.http.impl.classic.InternalHttpClient",
+            "org.apache.hc.client5.http.impl.classic.MinimalHttpClient",
+            "okhttp3.RealCall",
+            "okhttp3.internal.connection.RealCall",
+            "feign.Client$Default",
+            "feign.DefaultClient"));
 
     /** 건너뛰는 패키지 안의 JDBC 드라이버 */
     private static final String[] KEEP_PREFIXES = {"org.apache.derby."};

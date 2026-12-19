@@ -84,6 +84,8 @@ registerTomcatTest("tomcat9Test", "9.0.125", listOf(
     "org.mybatis:mybatis:3.2.8",
     "com.h2database:h2:2.1.214",
     "org.apache.logging.log4j:log4j-core:2.26.1",
+    "org.apache.httpcomponents:httpclient:4.5.14",
+    "com.squareup.okhttp3:okhttp:3.14.9",
 ))
 registerTomcatTest("tomcat10Test", "10.1.63", listOf(
     "com.zaxxer:HikariCP:6.3.0",
@@ -92,4 +94,8 @@ registerTomcatTest("tomcat10Test", "10.1.63", listOf(
     "org.springframework:spring-context:6.2.12",
     "org.quartz-scheduler:quartz:2.5.2",
     "org.springframework.batch:spring-batch-core:5.2.6",
+    "org.springframework:spring-web:6.2.12",
+    "org.apache.httpcomponents.client5:httpclient5:5.6.6",
+    "com.squareup.okhttp3:okhttp:5.5.1",
+    "io.github.openfeign:feign-core:13.19",
 ), ",bind=false,packages=demo.plain,extra=demo.lib.extra")

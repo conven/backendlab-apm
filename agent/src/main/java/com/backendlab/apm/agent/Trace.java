@@ -27,6 +27,14 @@ public final class Trace {
     static final int MAX_METHODS = 1000;
     static final int MAX_PARAMS = 200;
     static final int MAX_PARAM_TEXT = 200;
+    static final int MAX_HTTP = 500;
+
+    /** 외부 HTTP 호출 종류 (advice 가 넘긴다) */
+    public static final int HTTP_SPRING = 1;
+    public static final int HTTP_APACHE4 = 2;
+    public static final int HTTP_APACHE5 = 3;
+    public static final int HTTP_OKHTTP = 4;
+    public static final int HTTP_FEIGN = 5;
 
     private static final ThreadLocal<Trace> CURRENT = new ThreadLocal<Trace>();
     private static final AtomicLong SEQ = new AtomicLong();
@@ -56,6 +64,12 @@ public final class Trace {
     private int flowDropped;
     private Throwable flowLastThrown;
     private int prepDepth;
+    /** 외부 HTTP 호출: 클라이언트가 겹치면(RestTemplate 안의 Apache HttpClient 등) 가장 바깥만 기록한다 */
+    private int httpDepth;
+    private final StringBuilder https = new StringBuilder();
+    private int httpCount;
+    private int httpDropped;
+    private long httpNanos;
     private int execDepth;
 
     private final ArrayList<String> mapperStack = new ArrayList<String>();
@@ -396,6 +410,135 @@ public final class Trace {
         }
     }
 
+    // ---------------------------------------------------------------- 외부 HTTP 호출
+
+    /** @return 가장 바깥 호출이면 시작 nanoTime, 아니면 0 */
+    public static long httpEnter() {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return 0L;
+        }
+        if (t.httpDepth++ != 0) {
+            return 0L;
+        }
+        long now = System.nanoTime();
+        return now == 0L ? 1L : now;
+    }
+
+    /**
+     * @param self 호출 객체(Spring ClientHttpRequest, OkHttp Call)
+     * @param args 메서드 인자(Apache: 대상 호스트와 요청, Feign: 요청)
+     * @param ret  응답
+     */
+    public static void httpExit(long start, int kind, Object self, Object[] args, Object ret, Throwable thrown) {
+        Trace t = CURRENT.get();
+        if (t == null) {
+            return;
+        }
+        if (t.httpDepth > 0) {
+            t.httpDepth--;
+        }
+        if (start == 0L) {
+            return;
+        }
+        try {
+            String method = null;
+            String url = null;
+            int status = 0;
+            Object arg0 = args != null && args.length > 0 ? args[0] : null;
+            Object arg1 = args != null && args.length > 1 ? args[1] : null;
+            switch (kind) {
+                case HTTP_SPRING:
+                    method = Reflect.str(self, "getMethod");
+                    url = Reflect.str(self, "getURI");
+                    // HttpURLConnection 기반은 상태를 읽을 때 응답을 기다린다. 앱도 곧 읽으므로 여기서 읽어 시간에 넣는다
+                    status = intOf(Reflect.call(Reflect.call(ret, "getStatusCode"), "value"));
+                    if (status == 0) {
+                        status = intOf(Reflect.call(ret, "getRawStatusCode"));
+                    }
+                    break;
+                case HTTP_APACHE4: {
+                    Object line = Reflect.call(arg1, "getRequestLine");
+                    method = Reflect.str(line, "getMethod");
+                    url = absolute(Reflect.str(arg0, "toURI"), Reflect.str(line, "getUri"));
+                    status = intOf(Reflect.call(Reflect.call(ret, "getStatusLine"), "getStatusCode"));
+                    break;
+                }
+                case HTTP_APACHE5:
+                    method = Reflect.str(arg1, "getMethod");
+                    // 대상 호스트가 없으면 요청에 scheme 과 authority 가 들어 있다
+                    url = arg0 == null ? Reflect.str(arg1, "getUri")
+                            : absolute(Reflect.str(arg0, "toURI"), Reflect.str(arg1, "getRequestUri"));
+                    status = intOf(Reflect.call(ret, "getCode"));
+                    break;
+                case HTTP_OKHTTP: {
+                    Object req = Reflect.call(self, "request");
+                    method = Reflect.str(req, "method");
+                    url = Reflect.str(req, "url");
+                    status = intOf(Reflect.call(ret, "code"));
+                    break;
+                }
+                case HTTP_FEIGN:
+                    method = Reflect.str(arg0, "httpMethod");
+                    url = Reflect.str(arg0, "url");
+                    status = intOf(Reflect.call(ret, "status"));
+                    break;
+                default:
+                    break;
+            }
+            t.addHttp(method, url, status, start, System.nanoTime() - start, thrown);
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    private static int intOf(Object v) {
+        return v instanceof Integer ? (Integer) v : 0;
+    }
+
+    /** Apache 요청 URI 는 경로만일 수 있다. 대상 호스트를 앞에 붙인다 */
+    static String absolute(String host, String uri) {
+        if (uri == null) {
+            return host;
+        }
+        if (host == null || uri.contains("://")) {
+            return uri;
+        }
+        return host + (uri.startsWith("/") ? "" : "/") + uri;
+    }
+
+    private void addHttp(String method, String url, int status, long start, long nanos, Throwable thrown) {
+        httpNanos += nanos;
+        if (httpCount >= MAX_HTTP) {
+            httpDropped++;
+            return;
+        }
+        httpCount++;
+        if (https.length() > 0) {
+            https.append(',');
+        }
+        https.append("{\"o\":");
+        ms(https, start - startNanos);
+        https.append(",\"ms\":");
+        ms(https, nanos);
+        https.append(",\"m\":");
+        Json.str(https, method == null ? "?" : method);
+        https.append(",\"u\":");
+        Json.str(https, cut(url == null ? "(unknown URL)" : url, MAX_URI));
+        if (status > 0) {
+            https.append(",\"s\":").append(status);
+        }
+        int node = currentNode();
+        if (node >= 0) {
+            https.append(",\"f\":").append(node);
+        }
+        if (thrown != null) {
+            https.append(",\"x\":");
+            Json.str(https, cut(String.valueOf(thrown), MAX_LOG_TEXT));
+        }
+        https.append('}');
+    }
+
     // ---------------------------------------------------------------- MyBatis
 
     /** @return 스택에 넣었는지 */
@@ -607,7 +750,7 @@ public final class Trace {
     }
 
     private StringBuilder head(long nanos) {
-        StringBuilder sb = new StringBuilder(512 + sqls.length() + logs.length() + flow.size() * 96);
+        StringBuilder sb = new StringBuilder(512 + sqls.length() + logs.length() + https.length() + flow.size() * 96);
         sb.append("{\"t\":\"req\",\"id\":\"").append(RecordWriter.pid()).append('-').append(SEQ.incrementAndGet())
                 .append("\",\"ts\":").append(startMillis)
                 .append(",\"ms\":");
@@ -642,6 +785,10 @@ public final class Trace {
         if (logCount + logDropped > 0) {
             sb.append(",\"lc\":").append(logCount + logDropped);
         }
+        if (httpCount + httpDropped > 0) {
+            sb.append(",\"hc\":").append(httpCount + httpDropped).append(",\"ht\":");
+            ms(sb, httpNanos);
+        }
 
         sb.append(",\"d\":{\"sql\":[").append(sqls).append(']');
         if (sqlDropped > 0) {
@@ -662,6 +809,12 @@ public final class Trace {
             sb.append('}');
         }
         sb.append(",\"log\":[").append(logs).append(']');
+        if (httpCount > 0) {
+            sb.append(",\"http\":[").append(https).append(']');
+        }
+        if (httpDropped > 0) {
+            sb.append(",\"httpDrop\":").append(httpDropped);
+        }
         if (!flow.isEmpty()) {
             long now = System.nanoTime();
             sb.append(",\"flow\":[");

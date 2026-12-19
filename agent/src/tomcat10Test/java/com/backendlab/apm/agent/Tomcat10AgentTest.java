@@ -87,6 +87,23 @@ class Tomcat10AgentTest {
                     case "/legacy":
                         resp.getWriter().print(new demo.plain.LegacyDao().load());
                         return;
+                    case "/target-404":
+                        resp.sendError(404);
+                        return;
+                    case "/http-spring":
+                    case "/http-apache":
+                    case "/http-okhttp":
+                    case "/http-feign":
+                        try {
+                            demo.flow.RemoteClient rc = new demo.flow.RemoteClient();
+                            String base = "http://127.0.0.1:" + port;
+                            String kind = req.getPathInfo().substring(6);
+                            resp.getWriter().print("spring".equals(kind) ? rc.spring(base) : "apache".equals(kind) ? rc.apache(base)
+                                    : "okhttp".equals(kind) ? rc.okhttp(base) : rc.feign(base));
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                        return;
                     case "/log":
                         LOG.info("hello {}", "logback");
                         LOG.warn("careful", new IllegalArgumentException("bad arg"));
@@ -140,6 +157,37 @@ class Tomcat10AgentTest {
         assertTrue(r.contains("\"lc\":2"), r);
         assertTrue(r.contains("\"lv\":\"INFO\",\"lg\":\"demo.web\",\"msg\":\"hello logback\""), r);
         assertTrue(r.contains("\"lv\":\"WARN\"") && r.contains("java.lang.IllegalArgumentException: bad arg"), r);
+    }
+
+    @Test
+    void recordsOutgoingHttpCallsUnderTheCallingMethod() throws Exception {
+        assertEquals(200, get("/app/http-spring"));
+        String r = Records.await("/app/http-spring");
+        String http = r.substring(r.indexOf("\"http\":["));
+        // RestTemplate 기본(HttpURLConnection): 200, 404, 연결 실패. RemoteClient.spring(0번 노드) 아래
+        assertTrue(r.contains("\"hc\":3,"), r);
+        assertTrue(http.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/target?x=1\",\"s\":200,\"f\":0"), http);
+        assertTrue(http.contains("/app/target-404\",\"s\":404,\"f\":0"), http);
+        assertTrue(http.contains("\"u\":\"http://127.0.0.1:1/refused\",\"f\":0,\"x\":\"java.net.ConnectException"), http);
+        assertFalse(r.contains("\"e\":1"), r); // 앱이 잡았으니 요청은 에러가 아니다
+    }
+
+    @Test
+    void recordsApacheOkHttpAndFeignOnce() throws Exception {
+        assertEquals(200, get("/app/http-apache"));
+        String a = Records.await("/app/http-apache");
+        // RestTemplate 안의 HttpClient 5 는 겹쳐서 한 번만, 직접 쓴 HttpClient 5 는 따로
+        assertTrue(a.contains("\"hc\":2,"), a);
+        assertTrue(a.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/target?via=spring\",\"s\":200"), a);
+        assertTrue(a.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/target?via=apache\",\"s\":200"), a);
+
+        assertEquals(200, get("/app/http-okhttp"));
+        String o = Records.await("/app/http-okhttp");
+        assertTrue(o.contains("\"hc\":1,") && o.contains("/app/target?via=okhttp\",\"s\":200,\"f\":0"), o);
+
+        assertEquals(200, get("/app/http-feign"));
+        String f = Records.await("/app/http-feign");
+        assertTrue(f.contains("\"hc\":1,") && f.contains("\"m\":\"GET\",\"u\":\"http://127.0.0.1:" + port + "/app/target?via=feign\",\"s\":200"), f);
     }
 
     @Test

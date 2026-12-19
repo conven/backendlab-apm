@@ -29,6 +29,12 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.9.0</h3>
+            <ul>
+              <li>Outgoing HTTP calls: RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp and Feign calls are recorded
+                  with method, URL, status and time, shown in a new HTTP tab and under the calling method in the flow</li>
+              <li>Compare shows the change in outgoing HTTP calls</li>
+            </ul>
             <h3>0.8.2</h3>
             <ul>
               <li>Compatibility with IntelliJ IDEA 2026.1 and later: no deprecated or internal API</li>

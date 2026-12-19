@@ -855,6 +855,7 @@
     if (state.was === ALL) add(wasName(r.w));
     if (r.th) add(i18n('Thread') + ' ' + r.th);
     if (r.async) add(i18n('Async (partial)'));
+    if (r.hc) add('HTTP ' + r.hc + ' · ' + fmtMs(r.ht || 0));
     if (full.d) renderActions(head, r);
     if (!full.d) {
       box.appendChild(el('div', 'muted pad', i18n('Detail is not available for this request.')));
@@ -863,10 +864,12 @@
 
     const tabs = box.appendChild(el('div', 'tabs'));
     const body = box.appendChild(el('div', 'tab-body'));
-    const flow = d.flow || [];
+    const flow = d.flow || [], https = d.http || [];
     const defs = [
       ['flow', i18n('Flow') + ' (' + (flow.length + (d.flowDrop || 0)) + ')', () => renderFlow(body, flow, sqls, logs, d, r)],
       ['sql', 'SQL (' + (r.sc || 0) + ')', () => renderSql(body, sqls, d, r)],
+      // 외부 HTTP 호출이 있는 요청만 탭을 보인다
+      ...(r.hc ? [['http', 'HTTP (' + r.hc + ')', () => renderHttp(body, https, d, r)]] : []),
       ['log', i18n('Logs') + ' (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
       ['err', i18n('Error'), () => renderError(body, d.err)],
     ];
@@ -1072,6 +1075,10 @@
     row('SQL count', a.sc || 0, b.sc || 0, fmtN);
     row('SQL time', a.st || 0, b.st || 0, fmtMs);
     row('Log lines', a.lc || 0, b.lc || 0, fmtN);
+    if (a.hc || b.hc) {
+      row('HTTP calls', a.hc || 0, b.hc || 0, fmtN);
+      row('HTTP time', a.ht || 0, b.ht || 0, fmtMs);
+    }
     row('Methods traced', flowA.length + (da.flowDrop || 0), flowB.length + (db.flowDrop || 0), fmtN);
     const st = tb.appendChild(el('tr'));
     st.appendChild(el('td', null, i18n('Result')));
@@ -1113,6 +1120,40 @@
         const q = td.appendChild(el('code', null, g.q));
         q.title = i18n('Click to expand');
         q.addEventListener('click', () => q.classList.toggle('open'));
+        const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
+        tr.appendChild(cell(x.a));
+        tr.appendChild(cell(x.b));
+        tr.appendChild(changeCell(x.a ? x.a.ms : 0, x.b ? x.b.ms : 0, fmtMs));
+      }
+    }
+
+    // 외부 HTTP: 메서드 + URL(쿼리 제외)별 횟수와 시간
+    const httpA = da.http || [], httpB = db.http || [];
+    if (httpA.length || httpB.length) {
+      const groupHttp = (list) => {
+        const m = new Map();
+        for (const h of list) {
+          const k = h.m + ' ' + h.u.split('?')[0];
+          const g = m.get(k) || { n: 0, ms: 0 };
+          g.n++; g.ms += h.ms;
+          m.set(k, g);
+        }
+        return m;
+      };
+      const ha = groupHttp(httpA), hb = groupHttp(httpB);
+      const hk = [...new Set([...ha.keys(), ...hb.keys()])].map((k) => ({ k, a: ha.get(k), b: hb.get(k) }))
+        .sort((x, y) => Math.abs((y.b ? y.b.ms : 0) - (y.a ? y.a.ms : 0)) - Math.abs((x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0)));
+      body.appendChild(el('div', 'cmp-title', 'HTTP (' + httpA.length + ' → ' + httpB.length + ')'));
+      const ht = body.appendChild(el('table', 'cmp'));
+      const h3 = ht.appendChild(el('thead')).appendChild(el('tr'));
+      ['HTTP', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, i18n(c))));
+      const b3 = ht.appendChild(el('tbody'));
+      for (const x of hk.slice(0, 100)) {
+        const tr = b3.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
+        const td = tr.appendChild(el('td', 'q'));
+        if (!x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
+        if (!x.b) td.appendChild(el('span', 'badge', i18n('gone')));
+        td.appendChild(el('code', null, x.k));
         const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
         tr.appendChild(cell(x.a));
         tr.appendChild(cell(x.b));
@@ -1329,11 +1370,42 @@
     }
   }
 
+  // ---------------------------------------------------------------- 외부 HTTP 호출
+  const httpBad = (h) => !!h.x || h.s >= 400;
+
+  function renderHttp(body, https, d, r) {
+    if (!https.length) { body.appendChild(el('div', 'muted', i18n('No outgoing HTTP calls in this request.'))); return; }
+    if (d.httpDrop) body.appendChild(el('div', 'banner', i18n('{n} more HTTP calls were counted but not stored (limit 500).', { n: d.httpDrop })));
+    const total = Math.max(r.ms, 0.01);
+    const flow = d.flow || [];
+    for (const h of https) {
+      const slow = h.ms >= total * 0.3 && h.ms >= 10;
+      const row = body.appendChild(el('div', 'sql-row' + (httpBad(h) ? ' err' : slow ? ' slow' : '')));
+      const meta = row.appendChild(el('div', 'sql-meta'));
+      meta.appendChild(el('span', 'dur', fmtMs(h.ms)));
+      const bar = meta.appendChild(el('span', 'dbar'));
+      bar.appendChild(el('i')).style.width = Math.max(1, Math.min(100, (h.ms / total) * 100)) + '%';
+      meta.appendChild(el('span', null, '+' + fmtMs(h.o)));
+      if (h.s) meta.appendChild(el('span', 'badge' + (h.s >= 400 ? ' err' : ''), String(h.s)));
+      const n = h.f != null ? flow[h.f] : null;
+      if (n) {
+        const go = meta.appendChild(el('a', 'link', n.c.split('.').pop() + '.' + n.m + ' ↗'));
+        go.href = '#';
+        go.title = i18n('Open in IntelliJ');
+        go.addEventListener('click', (e) => { e.preventDefault(); openMethod(n.c, n.m); });
+      }
+      const line = row.appendChild(el('div', 'http-line'));
+      line.appendChild(el('b', null, h.m + ' '));
+      line.appendChild(document.createTextNode(h.u));
+      if (h.x) row.appendChild(el('div', 'x', h.x));
+    }
+  }
+
   // ---------------------------------------------------------------- 흐름 (메서드 트리)
   const FLOW_GROUP_MIN = 3;
 
   /** 전위 순서 노드(dp=깊이)와 SQL·경고 로그를 시간순 트리로 만든다. */
-  function buildFlowTree(flow, sqls, logs) {
+  function buildFlowTree(flow, sqls, logs, https) {
     const root = { kids: [], ms: 0 };
     const nodes = flow.map((n, i) => ({ type: 'node', i, n, kids: [], self: n.ms }));
     const stack = [root];
@@ -1346,6 +1418,7 @@
     }
     const leafTo = (f) => (f != null && nodes[f] ? nodes[f] : root);
     sqls.forEach((s, i) => leafTo(s.f).kids.push({ type: 'sql', i, s, o: s.o }));
+    (https || []).forEach((h) => leafTo(h.f).kids.push({ type: 'http', h, o: h.o }));
     logs.forEach((l) => {
       if (/^(WARN|ERROR|FATAL)$/.test(l.lv || '')) leafTo(l.f).kids.push({ type: 'log', l, o: l.o });
     });
@@ -1385,7 +1458,7 @@
       return;
     }
     if (d.flowDrop) body.appendChild(el('div', 'banner', i18n('{n} more method calls were counted but not stored (limit 1000).', { n: d.flowDrop })));
-    const { root } = buildFlowTree(flow, sqls, logs);
+    const { root } = buildFlowTree(flow, sqls, logs, d.http);
     const total = Math.max(r.ms, 0.01);
     // 자기 시간(자식 메서드 제외)이 가장 큰 곳과, 전체의 20% 이상인 곳을 느린 곳으로 강조
     const selfs = [];
@@ -1420,6 +1493,7 @@
         if (k.type === 'node') renderNode(container, k, depth);
         else if (k.type === 'group') renderGroup(container, k, depth);
         else if (k.type === 'sql') renderSqlLeaf(container, k, depth);
+        else if (k.type === 'http') renderHttpLeaf(container, k, depth);
         else renderLogLeaf(container, k, depth);
       }
     }
@@ -1488,6 +1562,18 @@
         e.stopPropagation();
         row.classList.toggle('open');
       });
+    }
+
+    function renderHttpLeaf(container, k, depth) {
+      const h = k.h;
+      const row = addRow(container, depth, 'leaf httpleaf' + (httpBad(h) ? ' threw' : ''));
+      row.appendChild(el('span', 'tog', ''));
+      row.appendChild(el('span', 'kind', 'HTTP'));
+      const q = row.appendChild(el('span', 'fq', h.m + ' ' + h.u + (h.s ? '  ' + h.s : '') + (h.x ? '  ' + h.x : '')));
+      q.title = q.textContent;
+      row.appendChild(el('span', 'fms', fmtMs(h.ms)));
+      row.appendChild(el('span', 'fself', ''));
+      row.appendChild(bar(h.o, h.ms));
     }
 
     function renderLogLeaf(container, k, depth) {
