@@ -1,5 +1,7 @@
 # BackendLab APM
 
+[![JetBrains Marketplace](https://img.shields.io/jetbrains/plugin/v/37487)](https://plugins.jetbrains.com/plugin/37487-backendlab-apm) [![Downloads](https://img.shields.io/jetbrains/plugin/d/37487)](https://plugins.jetbrains.com/plugin/37487-backendlab-apm) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Local APM for IntelliJ IDEA: see every request of your Tomcat or Spring Boot app with its response time, SQL, logs, errors and method flow, while you develop.
 
 > 🇰🇷 **인텔리제이(IntelliJ)에서 내 로컬 WAS의 요청·SQL·로그·에러를 한눈에** — [한국어 설명](#한국어)
@@ -58,7 +60,7 @@ Not covered yet: apps started by Gradle tasks (`bootRun`, `tomcatRun`), async th
 
 ## Installation
 
-### From JetBrains Marketplace
+### From [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37487-backendlab-apm)
 
 1. Open IntelliJ IDEA
 2. Go to **Settings** > **Plugins** > **Marketplace**
@@ -99,7 +101,8 @@ Found a bug or have a suggestion? Please [open an issue](https://github.com/conv
 
 ## Links
 
-- **Homepage**: [https://backend-lab.com](https://backend-lab.com)
+- **JetBrains Marketplace**: [plugins.jetbrains.com/plugin/37487-backendlab-apm](https://plugins.jetbrains.com/plugin/37487-backendlab-apm)
+- **Homepage**: [backend-lab.com/tools/backendlab-apm](https://backend-lab.com/tools/backendlab-apm)
 - **Source code**: [github.com/conven/backendlab-apm](https://github.com/conven/backendlab-apm)
 
 ## License
@@ -136,7 +139,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 ### 설치 방법
 
-1. **Settings** > **Plugins** > **Marketplace**에서 **BackendLab APM**을 검색해 설치합니다.
+1. **Settings** > **Plugins** > **Marketplace**에서 **BackendLab APM**을 검색해 설치합니다. ([마켓 페이지](https://plugins.jetbrains.com/plugin/37487-backendlab-apm))
    또는 `.zip`을 받아 **Settings** > **Plugins** > **⚙️** > **Install Plugin from Disk...**로 설치합니다.
 2. IntelliJ에서 평소처럼 실행(Run)하거나 디버그(Debug)합니다. 에이전트는 자동으로 붙습니다.
 3. **Tools** > **BackendLab APM** > **대시보드 열기**(또는 **브라우저로 열기**: `http://localhost:7070`)
