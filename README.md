@@ -101,6 +101,7 @@ Found a bug or have a suggestion? Please [open an issue](https://github.com/conv
 
 ## Links
 
+- **Author**: 구제근 · [BackendLab](https://backend-lab.com/about)
 - **JetBrains Marketplace**: [plugins.jetbrains.com/plugin/37487-backendlab-apm](https://plugins.jetbrains.com/plugin/37487-backendlab-apm)
 - **Homepage**: [backend-lab.com/tools/backendlab-apm](https://backend-lab.com/tools/backendlab-apm)
 - **Source code**: [github.com/conven/backendlab-apm](https://github.com/conven/backendlab-apm)
@@ -151,3 +152,5 @@ This project is licensed under the [MIT License](LICENSE).
 - **운영 서버에 써도 되나요?** 로컬 개발용입니다. 운영 서버에는 붙이지 마세요.
 
 버그 제보 · 기능 제안은 [GitHub 이슈](https://github.com/conven/backendlab-apm/issues)로 남겨 주세요.
+
+만든 사람: 구제근 · [백엔드랩 backend-lab](https://backend-lab.com/about)
