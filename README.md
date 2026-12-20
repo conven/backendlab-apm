@@ -105,6 +105,7 @@ Found a bug or have a suggestion? Please [open an issue](https://github.com/conv
 - **JetBrains Marketplace**: [plugins.jetbrains.com/plugin/37487-backendlab-apm](https://plugins.jetbrains.com/plugin/37487-backendlab-apm)
 - **Homepage**: [backend-lab.com/tools/backendlab-apm](https://backend-lab.com/tools/backendlab-apm)
 - **Source code**: [github.com/conven/backendlab-apm](https://github.com/conven/backendlab-apm)
+- **Introduction post (Korean)**: [IntelliJ에서 바로 보는 무료 로컬 APM을 만들었습니다](https://velog.io/@backend-lab/IntelliJ%EC%97%90%EC%84%9C-%EB%B0%94%EB%A1%9C-%EB%B3%B4%EB%8A%94-%EB%AC%B4%EB%A3%8C-%EB%A1%9C%EC%BB%AC-APM%EC%9D%84-%EB%A7%8C%EB%93%A4%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4)
 
 ## License
 
@@ -152,5 +153,7 @@ This project is licensed under the [MIT License](LICENSE).
 - **운영 서버에 써도 되나요?** 로컬 개발용입니다. 운영 서버에는 붙이지 마세요.
 
 버그 제보 · 기능 제안은 [GitHub 이슈](https://github.com/conven/backendlab-apm/issues)로 남겨 주세요.
+
+📝 만든 이야기와 사용 예: [IntelliJ에서 바로 보는 무료 로컬 APM을 만들었습니다 (velog)](https://velog.io/@backend-lab/IntelliJ%EC%97%90%EC%84%9C-%EB%B0%94%EB%A1%9C-%EB%B3%B4%EB%8A%94-%EB%AC%B4%EB%A3%8C-%EB%A1%9C%EC%BB%AC-APM%EC%9D%84-%EB%A7%8C%EB%93%A4%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4)
 
 만든 사람: 구제근 · [백엔드랩 backend-lab](https://backend-lab.com/about)
