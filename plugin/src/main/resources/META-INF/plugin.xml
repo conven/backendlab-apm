@@ -109,6 +109,7 @@
 
     <p><b>Developed by 구제근 · <a href="https://backend-lab.com">BackendLab</a></b><br/>
     Source code: <a href="https://github.com/conven/backendlab-apm">GitHub</a><br/>
+    Introduction post (Korean): <a href="https://velog.io/@backend-lab/IntelliJ%EC%97%90%EC%84%9C-%EB%B0%94%EB%A1%9C-%EB%B3%B4%EB%8A%94-%EB%AC%B4%EB%A3%8C-%EB%A1%9C%EC%BB%AC-APM%EC%9D%84-%EB%A7%8C%EB%93%A4%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4">velog</a><br/>
     Found a bug or have a suggestion? Please open an
     <a href="https://github.com/conven/backendlab-apm/issues">issue</a> or email
     <a href="mailto:koojaeken@gmail.com">koojaeken@gmail.com</a></p>
@@ -206,6 +207,7 @@
 
     <p><b>만든 사람: 구제근 · <a href="https://backend-lab.com">백엔드랩(BackendLab)</a></b><br/>
     소스 코드: <a href="https://github.com/conven/backendlab-apm">GitHub</a><br/>
+    소개 글: <a href="https://velog.io/@backend-lab/IntelliJ%EC%97%90%EC%84%9C-%EB%B0%94%EB%A1%9C-%EB%B3%B4%EB%8A%94-%EB%AC%B4%EB%A3%8C-%EB%A1%9C%EC%BB%AC-APM%EC%9D%84-%EB%A7%8C%EB%93%A4%EC%97%88%EC%8A%B5%EB%8B%88%EB%8B%A4">velog</a><br/>
     버그 제보·기능 제안은 <a href="https://github.com/conven/backendlab-apm/issues">GitHub 이슈</a>나
     <a href="mailto:koojaeken@gmail.com">koojaeken@gmail.com</a>으로 보내 주세요.</p>
     ]]></description>
