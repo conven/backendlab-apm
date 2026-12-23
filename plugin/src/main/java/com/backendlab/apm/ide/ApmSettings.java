@@ -25,6 +25,8 @@ public final class ApmSettings implements PersistentStateComponent<ApmSettings.S
         /** 직접 넣는 패키지. 쉼표, 세미콜론, 공백으로 구분 */
         public String packages = "";
         public boolean bind = true;
+        /** 화면에서 바인드 값 숨기기 (발표, 화면 공유). 기록은 그대로 */
+        public boolean hideValues = false;
     }
 
     private State state = new State();

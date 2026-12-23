@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -101,6 +102,7 @@ public final class ApmWebServer {
                     case "/api/open" -> open(ex, q);
                     case "/api/pin" -> pin(ex, q, true);
                     case "/api/unpin" -> pin(ex, q, false);
+                    case "/api/excludes" -> saveExcludes(ex);
                     default -> send(ex, 404, "text/plain", "Not found");
                 }
                 return;
@@ -120,6 +122,7 @@ public final class ApmWebServer {
                 case "/api/same" -> same(ex, query(ex));
                 case "/api/find" -> find(ex, query(ex));
                 case "/api/sqls" -> sqls(ex, query(ex));
+                case "/api/excludes" -> excludes(ex);
                 default -> serveStatic(ex, path);
             }
         } catch (IOException e) {
@@ -233,7 +236,23 @@ public final class ApmWebServer {
             send(ex, 404, "text/plain", "Not found");
             return;
         }
+        line = shown(line);
         send(ex, 200, JSON, History.pinned(dir.get(), id) ? withPin(line) : line);
+    }
+
+    /** SQL 바인드 값 배열: "p":["'a'",null,"1"] */
+    private static final Pattern PARAMS = Pattern.compile(",\"p\":\\[(?:null|\"(?:[^\"\\\\]|\\\\.)*\"|,)*\\]");
+
+    /** 상세를 화면에 보내기 전: 값 숨기기가 켜져 있으면 바인드 값을 빼고, 화면이 안내할 수 있게 표시한다 */
+    String shown(String line) {
+        if (!opener.hideValues()) return line;
+        return hideValues(line);
+    }
+
+    static String hideValues(String line) {
+        int d = line.indexOf(",\"d\":{");
+        if (d < 0) return line;
+        return line.substring(0, d) + ",\"d\":{\"hv\":1," + PARAMS.matcher(line.substring(d + 6)).replaceAll("");
     }
 
     private static String withPin(String line) {
@@ -429,7 +448,8 @@ public final class ApmWebServer {
             send(ex, 404, "text/plain", "Not found");
             return;
         }
-        send(ex, 200, JSON, History.pinned(dir.get(), History.id(prev)) ? withPin(prev) : prev);
+        String shownPrev = shown(prev);
+        send(ex, 200, JSON, History.pinned(dir.get(), History.id(prev)) ? withPin(shownPrev) : shownPrev);
     }
 
     static final int SAME_MAX = 2000;
@@ -487,6 +507,74 @@ public final class ApmWebServer {
             History.unpin(dir.get(), id);
         }
         send(ex, 200, JSON, "{\"ok\":true}");
+    }
+
+    // ---------------------------------------------------------------- 제외한 URL (화면의 URL 필터)
+
+    static final String EXCLUDES_FILE = "excludes.txt";
+    static final int EXCLUDES_MAX = 500;
+    static final int EXCLUDE_LEN = 300;
+
+    /** 제외한 URL 목록: 브라우저와 IDE 도구 창이 같이 쓰도록 기록 폴더에 한 줄에 하나씩 둔다 */
+    private void excludes(HttpExchange ex) throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String e : readExcludes()) out.add(quote(e));
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        send(ex, 200, JSON, "[" + String.join(",", out) + "]");
+    }
+
+    List<String> readExcludes() {
+        Path f = dirs.root().resolve(EXCLUDES_FILE);
+        List<String> out = new ArrayList<>();
+        try {
+            if (!Files.isRegularFile(f)) return out;
+            for (String l : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                if (validExclude(l) && out.size() < EXCLUDES_MAX && !out.contains(l)) out.add(l);
+            }
+        } catch (IOException e) {
+            // 못 읽으면 제외 없이 보인다
+        }
+        return out;
+    }
+
+    /** 본문: 한 줄에 하나. 통째로 바꾼다 */
+    private void saveExcludes(HttpExchange ex) throws IOException {
+        byte[] body = ex.getRequestBody().readNBytes(EXCLUDES_MAX * (EXCLUDE_LEN + 1) + 1);
+        if (body.length > EXCLUDES_MAX * (EXCLUDE_LEN + 1)) {
+            send(ex, 413, "text/plain", "Too large");
+            return;
+        }
+        List<String> list = new ArrayList<>();
+        for (String l : new String(body, StandardCharsets.UTF_8).split("\n")) {
+            if (l.isEmpty()) continue;
+            if (!validExclude(l) || list.size() >= EXCLUDES_MAX) {
+                send(ex, 400, "text/plain", "Bad request");
+                return;
+            }
+            if (!list.contains(l)) list.add(l);
+        }
+        Path root = dirs.root();
+        Files.createDirectories(root);
+        Path tmp = root.resolve(EXCLUDES_FILE + ".tmp");
+        Files.write(tmp, list, StandardCharsets.UTF_8);
+        Files.move(tmp, root.resolve(EXCLUDES_FILE), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        send(ex, 200, JSON, "{\"ok\":true}");
+    }
+
+    /** JSON 문자열. 제어 문자는 validExclude 가 이미 막았다 */
+    static String quote(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 2).append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') sb.append('\\');
+            sb.append(c);
+        }
+        return sb.append('"').toString();
+    }
+
+    static boolean validExclude(String s) {
+        return s != null && !s.isBlank() && s.length() <= EXCLUDE_LEN && s.chars().noneMatch(Character::isISOControl);
     }
 
     private static final Pattern MAPPER_ID = Pattern.compile("[\\p{L}\\p{N}_$.-]{1,300}");

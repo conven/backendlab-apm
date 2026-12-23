@@ -226,11 +226,109 @@
 
   // ---------------------------------------------------------------- 필터
   function passes(r) {
+    if (excludes.size && isExcluded(r)) return false;
     if ($('errorsOnly').checked && !r.e) return false;
     if (!$('showStatic').checked && !r.e && isStatic(r)) return false; // 정적 파일은 기본으로 숨기되 에러는 보인다
     if (!$('showBatch').checked && isBatch(r)) return false;
     const q = $('search').value.trim().toLowerCase();
-    return !q || r.u.toLowerCase().includes(q) || (state.sqlHits != null && state.sqlQ === q && state.sqlHits.has(keyOf(r)));
+    return !q || r.u.toLowerCase().includes(q) || (!!r.q && ('?' + r.q).toLowerCase().includes(q)) || (state.sqlHits != null && state.sqlQ === q && state.sqlHits.has(keyOf(r)));
+  }
+
+  // ---------------------------------------------------------------- 보일 URL 고르기 (제외 목록은 서버 기록 폴더에 저장)
+  // 항목: 'GET /a/b'(메서드 + 경로 그대로) 또는 '*' 가 들어간 패턴(메서드 + 경로에서 찾는다, 대소문자 무시)
+  const excludes = new Set();
+  let excludeRes = [], excludeVer = 0;
+  const exclMemo = new Map(); // 요청 URL 키 -> 제외 여부
+  const urlKey = (r) => r.m + ' ' + r.u;
+  const isPattern = (e) => e.includes('*');
+  const patternRe = (p) => new RegExp(p.toLowerCase().split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
+  function isExcluded(r) {
+    const k = urlKey(r);
+    let v = exclMemo.get(k);
+    if (v === undefined) {
+      const lk = k.toLowerCase();
+      v = excludes.has(k) || excludeRes.some((re) => re.test(lk));
+      if (exclMemo.size > 50000) exclMemo.clear();
+      exclMemo.set(k, v);
+    }
+    return v;
+  }
+  function setExcludes(list, save) {
+    excludes.clear();
+    list.forEach((e) => excludes.add(e));
+    excludeRes = list.filter(isPattern).map(patternRe);
+    exclMemo.clear();
+    excludeVer++;
+    state.drawSig = '';
+    $('urlBtn').textContent = excludes.size ? i18n('URLs') + ' (' + excludes.size + ')' : i18n('URLs');
+    $('urlBtn').title = excludes.size ? i18n('{n} hide rules. Click to change.', { n: excludes.size }) : i18n('Choose which URLs to show. Hidden URLs are saved.');
+    $('urlBtn').classList.toggle('on', excludes.size > 0);
+    refilter();
+    if (!$('urlPanel').hidden) renderUrlPanel();
+    if (save) {
+      fetch('/api/excludes', { method: 'POST', headers: { 'X-APM': '1', 'Content-Type': 'text/plain; charset=utf-8' },
+        body: [...excludes].join('\n'), cache: 'no-store' })
+        .then((res) => { if (!res.ok) toast(i18n('Could not save the hidden URLs.')); })
+        .catch(() => toast(i18n('Could not save the hidden URLs.')));
+    }
+  }
+  async function loadExcludes() {
+    try {
+      const list = await (await fetch('/api/excludes', { cache: 'no-store' })).json();
+      if (Array.isArray(list)) setExcludes(list.filter((e) => typeof e === 'string'), false);
+    } catch (e) { /* 제외 없이 보인다 */ }
+  }
+  const toggleExclude = (e, on) => {
+    const list = [...excludes].filter((x) => x !== e);
+    if (on) list.push(e);
+    setExcludes(list, true);
+  };
+
+  /** 지금 기간에 들어온 URL 목록 (메서드 + 경로, 쿼리 제외) + 제외해 둔 URL. 많은 순 */
+  function renderUrlPanel() {
+    const { from, to } = win();
+    const counts = new Map();
+    for (const r of state.points) {
+      if (r.ts < from || r.ts > to) continue;
+      const k = urlKey(r);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    for (const e of excludes) if (!isPattern(e) && !counts.has(e)) counts.set(e, 0);
+    const f = $('urlFind').value.trim().toLowerCase();
+    const fre = f ? patternRe(f.includes('*') ? f : '*' + f + '*') : null;
+    const rows = [...counts.entries()].filter(([k]) => !fre || fre.test(k.toLowerCase()))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    $('urlHideText').disabled = !f;
+    const hiddenN = rows.filter(([k]) => isExcluded({ m: k.slice(0, k.indexOf(' ')), u: k.slice(k.indexOf(' ') + 1) })).length;
+    $('urlSummary').textContent = i18n('{n} URLs · {h} hidden', { n: rows.length.toLocaleString(), h: hiddenN.toLocaleString() })
+      + ' · ' + i18n('{n} hide rules', { n: excludes.size });
+    const pats = $('urlPatterns');
+    pats.textContent = '';
+    for (const e of excludes) {
+      if (!isPattern(e)) continue;
+      const chip = pats.appendChild(el('span', 'url-chip'));
+      chip.appendChild(el('span', null, i18n('Hidden') + ': ' + e));
+      const x = chip.appendChild(el('button', null, '✕'));
+      x.title = i18n('Show again');
+      x.addEventListener('click', () => toggleExclude(e, false));
+    }
+    const box = $('urlList');
+    box.textContent = '';
+    if (!rows.length) { box.appendChild(el('div', 'muted pad', i18n('No requests in this period.'))); return; }
+    for (const [k, n] of rows.slice(0, 1000)) {
+      const sp = k.indexOf(' ');
+      const byPattern = !excludes.has(k) && isExcluded({ m: k.slice(0, sp), u: k.slice(sp + 1) });
+      const row = box.appendChild(el('label', 'url-row' + (byPattern ? ' by-pattern' : '')));
+      const cb = row.appendChild(el('input'));
+      cb.type = 'checkbox';
+      cb.checked = !excludes.has(k) && !byPattern;
+      cb.disabled = byPattern;
+      if (byPattern) row.title = i18n('Hidden by a pattern above');
+      cb.addEventListener('change', () => toggleExclude(k, !cb.checked));
+      row.appendChild(el('b', 'url-m', k.slice(0, sp)));
+      row.appendChild(el('span', 'url-u', k.slice(sp + 1)));
+      row.appendChild(el('span', 'url-n', n.toLocaleString()));
+    }
   }
 
   // SQL 문·mapper ID 검색: 목록 요약에는 SQL 이 없어서 서버가 기간 안의 상세에서 찾아 준 요청을 URL 일치와 합친다
@@ -357,7 +455,7 @@
       // 이력은 점이 많을 수 있어 바뀐 것이 있을 때만 다시 그린다
       const d = state.drag, s = state.sel;
       const sig = [w, h, dpr, state.points.length, state.starts.length, $('yMax').value, $('errorsOnly').checked,
-        $('showStatic').checked, $('showBatch').checked, $('search').value, state.detailKey, state.fit,
+        $('showStatic').checked, $('showBatch').checked, $('search').value, excludeVer, state.detailKey, state.fit,
         d && d.moved, s && [s.t0, s.t1, s.m0, s.m1, s.top].join()].join('|');
       if (sig === state.drawSig) return;
       state.drawSig = sig;
@@ -791,7 +889,7 @@
     for (const g of groups.slice(0, MAX_LIST)) {
       const tr = el('tr', g.err ? 'err' : '');
       const q = tr.appendChild(el('td', 'url sql-cell'));
-      const text = q.appendChild(el('div', 'sql-one', g.s.q.replace(/\s+/g, ' ').trim()));
+      const text = q.appendChild(sqlEl('div', 'sql-one', g.s.q.replace(/\s+/g, ' ').trim()));
       text.title = g.s.q.length > 2000 ? g.s.q.slice(0, 2000) + '…' : g.s.q;
       if (g.s.mid) q.appendChild(el('div', 'sql-mid')).appendChild(midLink(g.s.mid, g.s.res));
       tr.appendChild(el('td', 'num', g.n.toLocaleString()));
@@ -1117,7 +1215,7 @@
         if (!x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
         if (!x.b) td.appendChild(el('span', 'badge', i18n('gone')));
         if (g.mid) td.appendChild(midLink(g.mid, res2[g.mid]));
-        const q = td.appendChild(el('code', null, g.q));
+        const q = td.appendChild(sqlEl('code', null, g.q));
         q.title = i18n('Click to expand');
         q.addEventListener('click', () => q.classList.toggle('open'));
         const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
@@ -1283,11 +1381,41 @@
 
   const SQL_FOLD_LINES = 8;
 
+  // ---------------------------------------------------------------- SQL 색 (예약어, 문자열, 숫자, 주석, ?)
+  const SQL_KW = new Set(('select from where and or not in is null like between exists as on join inner left right full outer cross '
+    + 'group by order having union all distinct insert into values update set delete merge using when matched then else end case '
+    + 'create alter drop table view index sequence asc desc limit offset fetch first next rows only with recursive returning '
+    + 'start connect prior nocycle level rownum dual nulls over partition commit rollback begin declare call exec truncate '
+    + 'top for of nowait skip locked any some escape intersect minus except true false default primary key foreign references').split(' '));
+  const SQL_TOKEN = /(--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?)|("(?:[^"]|"")*"?|`[^`]*`?)|(\b\d+(?:\.\d+)?\b)|(\?)|([A-Za-z_][\w$#]*)/g;
+  /** SQL 을 색칠한 노드로 만든다. 글자는 모두 textContent 로 넣는다 */
+  function sqlNodes(text, into) {
+    const out = into || document.createDocumentFragment();
+    let last = 0, m;
+    SQL_TOKEN.lastIndex = 0;
+    while ((m = SQL_TOKEN.exec(text))) {
+      let cls = null;
+      if (m[1]) cls = 'sq-c';
+      else if (m[2]) cls = 'sq-s';
+      else if (m[4]) cls = 'sq-n';
+      else if (m[5]) cls = 'sq-p';
+      else if (m[6] && SQL_KW.has(m[6].toLowerCase())) cls = 'sq-k';
+      if (!cls) continue;
+      if (m.index > last) out.appendChild(document.createTextNode(text.slice(last, m.index)));
+      out.appendChild(el('span', cls, m[0]));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.appendChild(document.createTextNode(text.slice(last)));
+    return out;
+  }
+  /** 색칠한 SQL 요소 */
+  const sqlEl = (tag, cls, text) => sqlNodes(text || '', el(tag, cls));
+
   /** 긴 SQL 은 앞 몇 줄만 보이고 펼치기/접기로 전체를 본다 */
   function sqlText(q) {
     const text = q || '';
     const lines = text.split('\n').length;
-    const pre = el('pre', 'code', text);
+    const pre = sqlEl('pre', 'code', text);
     if (lines <= SQL_FOLD_LINES && text.length <= 800) return pre;
     const wrap = el('div', 'sql-fold folded');
     wrap.appendChild(pre);
@@ -1326,10 +1454,12 @@
       for (const [q, g] of repeated.slice(0, 3)) {
         const line = b.appendChild(el('div'));
         line.appendChild(el('b', null, '× ' + g.n + ' · ' + fmtMs(g.ms) + '  '));
-        line.appendChild(el('code', null, q.length > 160 ? q.slice(0, 160) + '…' : q));
+        line.appendChild(sqlEl('code', null, q.length > 160 ? q.slice(0, 160) + '…' : q));
       }
     }
-    if (!sqls.some((s) => s.p) && sqls.some((s) => s.q && s.q.includes('?'))) {
+    if (d.hv) {
+      body.appendChild(el('div', 'hint-line', i18n('Bind values are hidden (IDE settings: hide bind values on screen).')));
+    } else if (!sqls.some((s) => s.p) && sqls.some((s) => s.q && s.q.includes('?'))) {
       body.appendChild(el('div', 'hint-line', i18n('Bind values are off for this server.')));
     }
     if (d.sqlDrop) body.appendChild(el('div', 'banner', i18n('{n} more SQL statements were counted but not stored (limit 500).', { n: d.sqlDrop })));
@@ -1553,7 +1683,7 @@
       const row = addRow(container, depth, 'leaf sqlleaf' + (s.x ? ' threw' : ''));
       row.appendChild(el('span', 'tog', ''));
       row.appendChild(el('span', 'kind', 'SQL'));
-      const q = row.appendChild(el('span', 'fq', s.q));
+      const q = row.appendChild(sqlEl('span', 'fq', s.q));
       q.title = s.q;
       row.appendChild(el('span', 'fms', fmtMs(s.ms)));
       row.appendChild(el('span', 'fself', ''));
@@ -1835,6 +1965,30 @@
   remember('showBatch', 'apm.showBatch');
   $('search').addEventListener('input', () => { refilter(); findSql(300); });
   $('sort').addEventListener('change', renderList);
+  $('urlBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const p = $('urlPanel');
+    p.hidden = !p.hidden;
+    if (!p.hidden) {
+      // 화면 오른쪽 끝을 넘지 않게 버튼 오른쪽에 맞춘다
+      const r = $('urlBtn').getBoundingClientRect();
+      p.style.left = Math.max(8 - r.left, Math.min(0, window.innerWidth - 8 - r.left - p.offsetWidth)) + 'px';
+      renderUrlPanel();
+      $('urlFind').focus({ preventScroll: true });
+    }
+  });
+  $('urlPanel').addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => { $('urlPanel').hidden = true; });
+  $('urlFind').addEventListener('input', renderUrlPanel);
+  $('urlHideText').addEventListener('click', () => {
+    const f = $('urlFind').value.trim();
+    if (!f) return;
+    toggleExclude(f.includes('*') ? f : '*' + f + '*', true);
+    $('urlFind').value = '';
+    renderUrlPanel();
+  });
+  $('urlShowAll').addEventListener('click', () => setExcludes([], true));
+  loadExcludes();
   // OS 다크 모드가 바뀌면 캔버스도 다시 그린다 (CSS 는 알아서 바뀐다)
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');

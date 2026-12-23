@@ -41,9 +41,10 @@ Screenshots are made with the sample app in [`sample/boot`](sample/boot).
 ## Features
 
 - **Response time distribution chart**: every request is a dot, errors are red, batch runs are squares, restarts are marked. Click a dot for details, drag to list requests. Live, or look back by period or date
-- **Search** by URL, SQL text or MyBatis mapper ID; filter by WAS and errors
+- **Search** by URL, query parameter, SQL text or MyBatis mapper ID; filter by WAS and errors
+- **URL filter**: hide polling or batch URLs from a list with counts or by `*` pattern; hidden URLs are saved
 - **By URL / By SQL** summaries: count, errors, average, p95, max and total time
-- **Request detail**: method flow, SQL with timing and bind values ("Copy SQL with values"), N+1 detection, outgoing HTTP calls (RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign), logs of that request only (Logback, Log4j2), errors including ones handled by Spring MVC
+- **Request detail**: method flow, SQL with timing, keyword highlighting and bind values ("Copy SQL with values"; "Hide bind values on screen" setting for presentations), N+1 detection, outgoing HTTP calls (RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign), logs of that request only (Logback, Log4j2), errors including ones handled by Spring MVC
 - **Compare** with the previous request, the last one before a restart, or a pinned request
 - **Jump to code**: mapper ID → statement in the mapper XML, flow method → source, stack trace line → that line
 - **Batch jobs**: `@Scheduled`, Quartz and Spring Batch are recorded like requests
@@ -121,9 +122,10 @@ This project is licensed under the [MIT License](LICENSE).
 ### 지원 기능
 
 - **응답시간 분포도**: 요청 하나가 점 하나. 파랑은 정상, 빨강은 에러, 네모는 배치, 초록 점선은 WAS 재시작. 점을 누르면 상세, 드래그하면 요청 목록
-- **검색**: URL, SQL 문, MyBatis mapper ID로 찾기. WAS별·에러만 걸러 보기
+- **검색**: URL, 쿼리 파라미터, SQL 문, MyBatis mapper ID로 찾기. WAS별·에러만 걸러 보기
+- **URL 필터**: 계속 올라오는 폴링·배치 URL을 건수 목록이나 `*` 패턴으로 숨기기. 숨긴 URL은 저장
 - **URL별 / SQL별 요약**: 건수, 에러, 평균, p95, 최대, 총 시간. 시간을 가장 많이 쓴 곳을 바로 찾습니다
-- **요청 상세**: 메서드 흐름(가장 느린 메서드 표시), SQL과 바인드 값("값 넣은 SQL 복사"), N+1 의심, 외부 HTTP 호출(RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign), 그 요청의 로그만, 에러(Spring MVC가 처리한 예외 포함)
+- **요청 상세**: 메서드 흐름(가장 느린 메서드 표시), SQL 예약어 색·바인드 값("값 넣은 SQL 복사", 발표용 "화면에서 바인드 값 숨기기" 설정), N+1 의심, 외부 HTTP 호출(RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign), 그 요청의 로그만, 에러(Spring MVC가 처리한 예외 포함)
 - **수정 전후 비교**: 직전 요청, 재시작 전 요청, 고정한 요청과 비교. 각 실행의 첫 요청은 JVM 워밍업이라 빼고 셉니다
 - **코드로 이동**: mapper ID → XML 쿼리, 흐름의 메서드 → 소스, 스택트레이스 줄 → 그 줄
 - **배치**: `@Scheduled`, Quartz, Spring Batch도 요청처럼 기록

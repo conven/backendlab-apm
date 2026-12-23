@@ -27,6 +27,7 @@ public final class ApmConfigurable implements Configurable {
     private JBCheckBox autoPackages;
     private JBTextField packages;
     private JBCheckBox bind;
+    private JBCheckBox hideValues;
 
     @Override
     public @NlsContexts.ConfigurableName String getDisplayName() {
@@ -45,6 +46,7 @@ public final class ApmConfigurable implements Configurable {
         autoPackages = new JBCheckBox(ApmBundle.message("settings.autoPackages"));
         packages = new JBTextField();
         bind = new JBCheckBox(ApmBundle.message("settings.bind"));
+        hideValues = new JBCheckBox(ApmBundle.message("settings.hideValues"));
         flow.addChangeListener(e -> {
             autoPackages.setEnabled(flow.isSelected());
             packages.setEnabled(flow.isSelected());
@@ -55,6 +57,8 @@ public final class ApmConfigurable implements Configurable {
                 .addComponentToRightColumn(portHint)
                 .addLabeledComponent(ApmBundle.message("settings.keepDays"), keepDays)
                 .addComponentToRightColumn(hint(ApmBundle.message("settings.keepDays.hint")))
+                .addComponent(hideValues)
+                .addComponent(indent(hint(ApmBundle.message("settings.hideValues.hint"))))
                 .addComponent(new TitledSeparator(ApmBundle.message("settings.agent")))
                 .addComponent(flow)
                 .addComponent(indent(autoPackages))
@@ -89,7 +93,8 @@ public final class ApmConfigurable implements Configurable {
                 || flow.isSelected() != s.flow
                 || autoPackages.isSelected() != s.autoPackages
                 || !Objects.equals(packages.getText().trim(), s.packages)
-                || bind.isSelected() != s.bind;
+                || bind.isSelected() != s.bind
+                || hideValues.isSelected() != s.hideValues;
     }
 
     @Override
@@ -106,6 +111,7 @@ public final class ApmConfigurable implements Configurable {
         s.autoPackages = autoPackages.isSelected();
         s.packages = packages.getText().trim();
         s.bind = bind.isSelected();
+        s.hideValues = hideValues.isSelected();
         if (portChanged) {
             com.intellij.openapi.application.ApplicationManager.getApplication()
                     .executeOnPooledThread(() -> ApmServerService.getInstance().portChanged());
@@ -125,5 +131,6 @@ public final class ApmConfigurable implements Configurable {
         packages.setText(s.packages);
         packages.setEnabled(s.flow);
         bind.setSelected(s.bind);
+        hideValues.setSelected(s.hideValues);
     }
 }

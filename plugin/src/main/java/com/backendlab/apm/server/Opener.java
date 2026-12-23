@@ -22,6 +22,11 @@ public interface Opener {
         return "en";
     }
 
+    /** 화면에 SQL 바인드 값을 보내지 않는다 (발표, 화면 공유). 바로 적용되고 이미 기록된 요청에도 적용된다 */
+    default boolean hideValues() {
+        return false;
+    }
+
     Opener NONE = new Opener() {
         @Override
         public boolean openMapper(String id, String resource) {

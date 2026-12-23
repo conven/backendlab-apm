@@ -260,6 +260,46 @@ class ApmWebServerTest {
     }
 
     @Test
+    void hidesBindValuesWhenAsked() {
+        String line = "{\"id\":\"1\",\"u\":\"/a\",\"d\":{\"sql\":[{\"q\":\"select * from t where a = ? and b = ?\",\"p\":[\"'x\\\"y,]'\",null],\"ms\":1.0},"
+                + "{\"q\":\"select 1\",\"ms\":0.5},{\"qr\":0,\"p\":[\"1\"],\"ms\":0.2}]}}";
+        String out = ApmWebServer.hideValues(line);
+        assertFalse(out.contains("\"p\""), out);
+        assertFalse(out.contains("'x"), out);
+        assertTrue(out.contains("\"d\":{\"hv\":1,\"sql\":[{\"q\":\"select * from t where a = ? and b = ?\",\"ms\":1.0}"), out);
+        assertTrue(out.contains("{\"qr\":0,\"ms\":0.2}"), out);
+        assertTrue(MiniJson.parse(out) instanceof java.util.Map<?, ?>);
+        assertEquals("{\"id\":\"2\"}", ApmWebServer.hideValues("{\"id\":\"2\"}"));
+    }
+
+    @Test
+    void savesExcludedUrlsInTheRecordFolder() throws Exception {
+        assertEquals("[]", body(get("/api/excludes", "localhost")));
+        String list = "GET /api/poll\n/health*\nBATCH @Scheduled demo.Jobs.cleanup\n/q?a=\"1\"\n";
+        assertTrue(postBody("/api/excludes", list, true).contains("200 OK"));
+        assertEquals("[\"GET /api/poll\",\"/health*\",\"BATCH @Scheduled demo.Jobs.cleanup\",\"/q?a=\\\"1\\\"\"]",
+                body(get("/api/excludes", "localhost")));
+        assertTrue(Files.readString(root.resolve("excludes.txt")).contains("/health*"));
+        // 다른 사이트에서는 못 바꾼다, 제어 문자는 거절
+        assertTrue(postBody("/api/excludes", "/x\n", false).contains("403"));
+        assertTrue(postBody("/api/excludes", "/x\u0001\n", true).contains("400"));
+        // 비우기
+        assertTrue(postBody("/api/excludes", "", true).contains("200 OK"));
+        assertEquals("[]", body(get("/api/excludes", "localhost")));
+    }
+
+    private String postBody(String path, String content, boolean origin) throws Exception {
+        byte[] b = content.getBytes(StandardCharsets.UTF_8);
+        try (Socket s = new Socket("127.0.0.1", server.port())) {
+            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\n"
+                    + (origin ? "Origin: http://127.0.0.1:" + server.port() + "\r\n" : "") + "X-APM: 1\r\n"
+                    + "Content-Type: text/plain; charset=utf-8\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes());
+            s.getOutputStream().write(b);
+            return new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
     void openCallsOpenerWithValidatedArguments() throws Exception {
         java.util.List<String> calls = new java.util.ArrayList<>();
         ApmWebServer s2 = ApmWebServer.start(0, root, new Opener() {

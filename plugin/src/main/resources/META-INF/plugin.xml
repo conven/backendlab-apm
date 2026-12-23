@@ -24,8 +24,10 @@
       <li>Click a dot to see the request. Drag over an area to list the requests in it (slowest first).</li>
       <li>Live mode updates within a second. Choose last 10 minutes, last hour, today or any date to look back;
           server restarts are marked on the chart.</li>
-      <li>Filter by WAS (or see all WAS at once) and errors only. Search by URL, SQL text or MyBatis mapper ID.
+      <li>Filter by WAS (or see all WAS at once) and errors only. Search by URL, query parameter, SQL text or MyBatis mapper ID.
           Static files are hidden by default.</li>
+      <li><b>URL filter</b>: hide URLs you don't want to see, such as polling or batch jobs, from a list with counts
+          or by pattern (<code>*</code>). Hidden URLs are saved.</li>
     </ul>
 
     <h3>Find where the time went</h3>
@@ -40,8 +42,9 @@
       <li><b>Flow</b>: the method tree from Controller to Service to Repository (Spring stereotypes, also custom meta-annotations,
           plus classes in your project packages). Slow methods and the method that threw an exception are highlighted,
           and SQL and warning logs appear under the method that ran them.</li>
-      <li><b>SQL</b>: every statement in order with its time, the MyBatis mapper ID, and the bind values.
-          "Copy SQL with values" puts a runnable statement on the clipboard. Long statements are folded.</li>
+      <li><b>SQL</b>: every statement in order with its time, the MyBatis mapper ID, and the bind values,
+          with SQL keywords highlighted. "Copy SQL with values" puts a runnable statement on the clipboard. Long statements are folded.
+          For presentations, "Hide bind values on screen" in the settings keeps the values off the screen.</li>
       <li><b>N+1 detection</b>: the same statement run 5 times or more in one request is flagged.</li>
       <li><b>HTTP</b>: outgoing calls made with RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp or Feign,
           with method, URL, status and time, under the method that made the call.</li>
@@ -129,7 +132,8 @@
       <li>요청 하나가 점 하나입니다. 가로는 시각, 세로는 응답시간이고 에러는 빨간 점, 배치는 네모입니다.</li>
       <li>점을 누르면 요청 상세를, 영역을 드래그하면 그 안의 요청 목록(느린 순)을 봅니다.</li>
       <li>실시간은 1초 안에 반영됩니다. 최근 10분, 1시간, 오늘, 날짜를 골라 지난 기록도 보고, 서버 재시작 시점이 차트에 표시됩니다.</li>
-      <li>WAS별(또는 전체 WAS 한 번에), 에러만으로 걸러 보고, URL·SQL 문·MyBatis mapper ID로 찾습니다. 정적 파일은 기본으로 숨깁니다.</li>
+      <li>WAS별(또는 전체 WAS 한 번에), 에러만으로 걸러 보고, URL·쿼리 파라미터·SQL 문·MyBatis mapper ID로 찾습니다. 정적 파일은 기본으로 숨깁니다.</li>
+      <li><b>URL 필터</b>: 계속 올라오는 폴링·배치 URL 등을 건수 목록에서 골라 숨기거나 <code>*</code> 패턴으로 숨깁니다. 숨긴 URL은 저장됩니다.</li>
     </ul>
 
     <h3>시간이 어디에 쓰였는지</h3>
@@ -143,7 +147,8 @@
     <ul>
       <li><b>흐름</b>: Controller → Service → Repository 메서드 트리(Spring 스테레오타입, 사용자 정의 메타 어노테이션,
           프로젝트 패키지의 클래스). 느린 메서드와 예외가 난 메서드를 강조하고, SQL과 경고 로그를 실행한 메서드 아래에 보여줍니다.</li>
-      <li><b>SQL</b>: 실행 순서대로 시간, MyBatis mapper ID, 바인드 값을 보여줍니다. "값 넣은 SQL 복사"로 바로 실행할 수 있는 SQL을 복사하고, 긴 SQL은 접어서 보여줍니다.</li>
+      <li><b>SQL</b>: 실행 순서대로 시간, MyBatis mapper ID, 바인드 값을 보여주고 예약어에 색을 칠합니다. "값 넣은 SQL 복사"로 바로 실행할 수 있는 SQL을 복사하고, 긴 SQL은 접어서 보여줍니다.
+          발표할 때는 설정의 "화면에서 바인드 값 숨기기"로 값을 가립니다.</li>
       <li><b>N+1 의심</b>: 한 요청에서 같은 SQL이 5번 이상 실행되면 표시합니다.</li>
       <li><b>HTTP</b>: RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp, Feign으로 부른 외부 API를
           메서드, URL, 상태 코드, 시간과 함께 호출한 메서드 아래에 보여줍니다.</li>

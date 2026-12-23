@@ -42,7 +42,22 @@
   <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
   <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
   <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
-  <input id="search" type="search" placeholder="Search URL or SQL" title="URL, SQL text or mapper ID" autocomplete="off">
+  <input id="search" type="search" placeholder="Search URL or SQL" title="URL, query string, SQL text or mapper ID" autocomplete="off">
+  <div class="url-filter">
+    <button id="urlBtn" class="btn" title="Choose which URLs to show. Hidden URLs are saved.">URLs</button>
+    <div id="urlPanel" class="url-panel" hidden>
+      <div class="url-panel-head">
+        <input id="urlFind" type="search" placeholder="Filter URLs (* = any)" autocomplete="off">
+        <button id="urlHideText" class="btn" title="Hide every URL that contains this text, also ones that come later" disabled>Hide all matching</button>
+      </div>
+      <div class="url-panel-tools">
+        <span id="urlSummary" class="muted"></span>
+        <button id="urlShowAll" class="btn">Show all</button>
+      </div>
+      <div id="urlPatterns" class="url-patterns"></div>
+      <div id="urlList" class="url-list"></div>
+    </div>
+  </div>
   <div class="spacer"></div>
   <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
   <select id="lang" class="lang" title="Language">

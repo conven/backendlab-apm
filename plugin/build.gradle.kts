@@ -29,6 +29,15 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.9.1</h3>
+            <ul>
+              <li>URL filter: list the URLs of the period with counts and hide the ones you don't want to see,
+                  such as polling or batch jobs. Hide by pattern with * to hide future ones too. Hidden URLs are saved</li>
+              <li>Search also finds query string parameters (e.g. keyword=abc)</li>
+              <li>SQL highlighting: keywords, strings, numbers, comments and ? placeholders are colored</li>
+              <li>New setting "Hide bind values on screen" for presentations and screen sharing. Applies right away,
+                  also to requests already recorded</li>
+            </ul>
             <h3>0.9.0</h3>
             <ul>
               <li>Outgoing HTTP calls: RestTemplate, RestClient, Apache HttpClient 4/5, OkHttp and Feign calls are recorded

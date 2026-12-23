@@ -58,6 +58,11 @@ final class IdeOpener implements Opener {
     }
 
     @Override
+    public boolean hideValues() {
+        return ApmSettings.current().hideValues;
+    }
+
+    @Override
     public boolean openMethod(String type, String method) {
         Target t = find(p -> findMethod(p, type, method));
         if (t == null) return false;
