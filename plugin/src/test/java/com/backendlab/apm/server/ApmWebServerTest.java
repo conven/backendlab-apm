@@ -260,6 +260,25 @@ class ApmWebServerTest {
     }
 
     @Test
+    void servesStartupsFromTheirOwnFile() throws Exception {
+        Path was = Files.createDirectories(root.resolve("w"));
+        long now = System.currentTimeMillis(), before = now - 3 * 86_400_000L;
+        // 며칠 전 기동과 pid, 순번이 같아도 시각으로 구분한다
+        String old = "{\"t\":\"req\",\"id\":\"7-1\",\"ts\":" + before + ",\"ms\":900,\"k\":\"startup\",\"m\":\"STARTUP\",\"u\":\"/app\",\"s\":0,\"d\":{\"sql\":[]}}\n";
+        String cur = "{\"t\":\"req\",\"id\":\"7-1\",\"ts\":" + now + ",\"ms\":500,\"k\":\"startup\",\"m\":\"STARTUP\",\"u\":\"/app\",\"s\":0,\"d\":{\"sql\":[]}}\n";
+        String next = cur.replace("7-1", "8-1").replace("\"ts\":" + now, "\"ts\":" + (now + 1000));
+        Path f = was.resolve("startup.jsonl");
+        Files.writeString(f, old + cur);
+        String list = get("/api/startups?was=w", "localhost");
+        assertTrue(list.contains("\"ms\":900") && list.contains("\"ms\":500") && !list.contains("\"d\":"), list);
+        Files.writeString(f, next, StandardOpenOption.APPEND);
+        assertTrue(get("/api/startups?was=*", "localhost").contains("\"w\":\"w\",\"t\":\"req\",\"id\":\"8-1\"")); // 바뀐 파일은 다시 읽는다
+        assertTrue(get("/api/request?was=w&id=7-1&ts=" + now, "localhost").contains("\"ms\":500"));
+        assertTrue(get("/api/previous?was=w&id=8-1&ts=" + (now + 1000), "localhost").contains("\"ms\":500"));
+        assertFalse(get("/api/history?was=w&from=" + (now - 5000) + "&to=" + (now + 5000), "localhost").contains("startup"));
+    }
+
+    @Test
     void hidesBindValuesWhenAsked() {
         String line = "{\"id\":\"1\",\"u\":\"/a\",\"d\":{\"sql\":[{\"q\":\"select * from t where a = ? and b = ?\",\"p\":[\"'x\\\"y,]'\",null],\"ms\":1.0},"
                 + "{\"q\":\"select 1\",\"ms\":0.5},{\"qr\":0,\"p\":[\"1\"],\"ms\":0.2}]}}";

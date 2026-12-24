@@ -10,13 +10,21 @@
   // 에러 빨강과 헷갈리지 않는 WAS 구분 색
   /** 테마(라이트/다크)에 맞는 색은 CSS 변수에서 읽는다 */
   const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  /** ?theme=dark|light 이면 그 테마, 없으면 OS 설정을 따른다. IDE 도구 창은 IDE 테마가 바뀔 때 apmSetTheme 를 부른다 */
-  function setTheme(t) {
-    if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+  /**
+   * 화면에서 고른 테마가 먼저. "자동"이면 ?theme=dark|light, 그것도 없으면 OS 설정을 따른다.
+   * IDE 도구 창은 IDE 테마가 바뀔 때 apmSetTheme 를 부른다
+   */
+  const isTheme = (t) => t === 'dark' || t === 'light';
+  let hostTheme = new URLSearchParams(location.search).get('theme');
+  function applyTheme() {
+    const picked = localStorage.getItem('apm.theme');
+    const t = isTheme(picked) ? picked : hostTheme;
+    if (isTheme(t)) document.documentElement.dataset.theme = t;
     else delete document.documentElement.dataset.theme;
   }
-  setTheme(new URLSearchParams(location.search).get('theme'));
-  window.apmSetTheme = (t) => { setTheme(t); state.drawSig = ''; draw(); }; // state, draw 는 아래에서 정의된다(호출 시점엔 있다)
+  applyTheme();
+  const redrawTheme = () => { applyTheme(); state.drawSig = ''; draw(); }; // state, draw 는 아래에서 정의된다(호출 시점엔 있다)
+  window.apmSetTheme = (t) => { hostTheme = t; redrawTheme(); };
   const PALETTE = ['#2f6fde', '#0f9d8a', '#8b5cf6', '#f08c00', '#475569', '#7c8b1a', '#0891b2', '#a16207'];
   // 정적 파일 확장자. .html/.do 등은 컨트롤러가 처리하는 경우가 많아 넣지 않는다
   const STATIC_RE = /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot)$/i;
@@ -55,6 +63,8 @@
     sel: null,        // 드래그로 고른 영역 { t0, t1, m0, m1 } (데이터 좌표)
     drag: null,       // 드래그 중 화면 좌표
     rows: [],         // 목록에 보이는 요청
+    listRows: null,   // 목록에 지금 그린 순서 그대로. 상세에서 앞뒤로 넘길 때 쓴다
+    tab: null,        // 상세에서 고른 탭. 앞뒤로 넘길 때 유지한다
     listMode: 'sel',  // 'sel' 드래그 선택 | 'pinned' 고정 목록
     group: null,      // 목록을 요약으로 본다: 'url' URL별, 'sql' SQL별
     only: null,       // 요약에서 고른 줄의 요청만 본다: { kind: 'url', key } | { kind: 'sql', keys: Set, q }
@@ -77,7 +87,8 @@
   };
   const keyOf = (r) => r.w + '/' + r.id;
   const wasName = (id) => (state.wasList.find((w) => w.id === id) || { name: id }).name;
-  const isBatch = (r) => r.k === 'batch';
+  const isStartup = (r) => r.k === 'startup';
+  const isBatch = (r) => r.k === 'batch' || isStartup(r); // 메서드와 상태 코드가 없는 기록
   const isStatic = (r) => !isBatch(r) && STATIC_RE.test(r.u);
   const viewNow = () => (state.paused ? state.paused.at : Date.now());
   /** 지금 분포도에 보이는 시간 범위 */
@@ -140,6 +151,10 @@
     state.ids.clear();
     state.starts = [];
     state.sqlHits = null;
+    state.startups = [];
+    state.startup = null;
+    $('startupTile').hidden = true;
+    loadStartups();
     closePanel();
     state.paused = null;
     renderLegend();
@@ -368,7 +383,9 @@
   function updateStats() {
     const v = visible();
     $('stCount').textContent = v.length.toLocaleString();
-    $('stErr').textContent = v.filter((r) => r.e).length.toLocaleString();
+    const errN = v.filter((r) => r.e).length;
+    $('stErr').textContent = errN.toLocaleString();
+    $('stErr').classList.toggle('err', errN > 0);
     if (!v.length) {
       $('stAvg').textContent = $('stP95').textContent = $('stMax').textContent = '-';
     } else {
@@ -402,10 +419,47 @@
     state.sel = null;
     state.rows = [];
     state.listMode = 'sel';
+    state.listRows = null;
+    hideDetail();
+    $('panel').hidden = true;
+    if (layout.max === 'list') { layout.max = ''; applyLayout(); }
+  }
+
+  // ---------------------------------------------------------------- 상세 팝업
+  function hideDetail() {
+    $('pop').hidden = true;
+    $('detail').textContent = '';
     state.detailKey = null;
     state.detail = null;
-    $('panel').hidden = true;
-    if (layout.max === 'list' || layout.max === 'detail') { layout.max = ''; applyLayout(); }
+  }
+  /** 팝업만 닫는다. 목록 없이 점을 눌러 연 것이면 실시간으로 돌아간다 */
+  function closeDetail() {
+    hideDetail();
+    if ($('panel').hidden && isLive()) resume();
+  }
+  /** 목록 순서로 앞뒤 요청 */
+  function navIndex() {
+    return state.listRows && !$('panel').hidden ? state.listRows.findIndex((r) => keyOf(r) === state.detailKey) : -1;
+  }
+  function updateNav() {
+    const i = navIndex();
+    $('popNav').hidden = i < 0;
+    if (i < 0) return;
+    $('popPos').textContent = (i + 1).toLocaleString() + ' / ' + state.listRows.length.toLocaleString();
+    $('popPrev').disabled = i === 0;
+    $('popNext').disabled = i === state.listRows.length - 1;
+  }
+  function moveDetail(step) {
+    const i = navIndex();
+    const r = i < 0 ? null : state.listRows[i + step];
+    if (!r) return;
+    openDetail(r, true);
+  }
+  function markActive() {
+    document.querySelectorAll('#list tr.active').forEach((x) => x.classList.remove('active'));
+    const i = navIndex();
+    const tr = i < 0 ? null : $('list').tBodies[0].rows[i];
+    if (tr) { tr.classList.add('active'); tr.scrollIntoView({ block: 'nearest' }); }
   }
 
   function resume() {
@@ -721,7 +775,7 @@
     const pinMode = state.listMode === 'pinned';
     const showWas = state.was === ALL || pinMode;
     $('panel').hidden = false;
-    $('listPane').hidden = false;
+    state.listRows = null; // 요약(URL별, SQL별)에서는 앞뒤로 넘기지 않는다
     $('groupBtn').classList.toggle('on', state.group === 'url');
     $('sqlGroupBtn').classList.toggle('on', state.group === 'sql');
     $('sqlGroupBtn').hidden = pinMode; // 고정한 요청은 기간 파일 밖(pinned.jsonl)에 있다
@@ -749,9 +803,9 @@
     cols.forEach((c) => head.appendChild(el('th', null, c)));
     table.appendChild(el('thead')).appendChild(head);
     const body = table.appendChild(el('tbody'));
-    for (const r of rows.slice(0, MAX_LIST)) {
+    state.listRows = rows.slice(0, MAX_LIST);
+    for (const r of state.listRows) {
       const tr = el('tr', r.e ? 'err' : '');
-      if (keyOf(r) === state.detailKey) tr.classList.add('active');
       tr.appendChild(el('td', null, pinMode ? fmtDateTime(r.ts) : fmtTime(r.ts, true)));
       if (showWas) {
         const td = el('td');
@@ -772,23 +826,17 @@
       if (r.n1) flags.appendChild(el('span', 'badge warn', 'N+1'));
       if (r.e) flags.appendChild(el('span', 'badge err', i18n('Error')));
       tr.appendChild(flags);
-      tr.addEventListener('click', () => {
-        body.querySelectorAll('tr.active').forEach((x) => x.classList.remove('active'));
-        tr.classList.add('active');
-        openDetail(r);
-      });
+      tr.addEventListener('click', () => openDetail(r));
       body.appendChild(tr);
     }
     if (!rows.length) {
-      $('detail').textContent = '';
-      $('detail').appendChild(el('div', 'muted pad', i18n(pinMode
+      const td = body.appendChild(el('tr', 'none')).appendChild(el('td', 'muted pad', i18n(pinMode
         ? 'No pinned requests. Open a request and press "Pin" to keep it for comparison.'
         : 'No requests in the selected area.')));
-    } else if (!state.detailKey) {
-      openDetail(rows[0]);
-      const first = body.querySelector('tr');
-      if (first) first.classList.add('active');
+      td.colSpan = cols.length;
     }
+    markActive();
+    updateNav();
   }
 
   /** 고른 요청을 URL별로 묶어 건수·시간·SQL 을 본다. 줄을 누르면 그 URL 의 요청 목록으로 간다 */
@@ -917,13 +965,19 @@
   }
 
   // ---------------------------------------------------------------- 상세
-  async function openDetail(r) {
+  /** keepTab: 앞뒤로 넘길 때는 보던 탭을 그대로 둔다 */
+  async function openDetail(r, keepTab) {
     state.detailKey = keyOf(r);
-    $('panel').hidden = false;
-    if (!state.sel && state.listMode !== 'pinned') $('listPane').hidden = true;
+    if (!keepTab) state.tab = null;
     const box = $('detail');
-    box.textContent = '';
-    box.appendChild(el('div', 'muted pad', i18n('Loading…')));
+    if ($('pop').hidden) {
+      box.textContent = '';
+      box.appendChild(el('div', 'muted pad', i18n('Loading…')));
+      $('pop').hidden = false;
+      $('detailPane').focus({ preventScroll: true });
+    }
+    markActive();
+    updateNav();
     let full = null;
     try {
       const res = await fetch('/api/request?was=' + encodeURIComponent(r.w) + '&id=' + encodeURIComponent(r.id) + '&ts=' + r.ts, { cache: 'no-store' });
@@ -939,31 +993,50 @@
     box.textContent = '';
     const d = full.d || { sql: [], log: [] };
     const sqls = sqlsOf(d), logs = d.log || [];
+    const startup = isStartup(r);
+    const flow = d.flow || [], https = d.http || [];
 
     const head = box.appendChild(el('div', 'd-head'));
-    const title = head.appendChild(el('div', 'd-title', (isBatch(r) ? '' : r.m + ' ') + r.u + (r.q ? '?' + r.q : '')));
-    if (isBatch(r)) title.appendChild(el('span', 'badge batch', i18n('Batch')));
+    const left = head.appendChild(el('div', 'd-main'));
+    const title = left.appendChild(el('div', 'd-title', (isBatch(r) ? '' : r.m + ' ') + r.u + (r.q ? '?' + r.q : '')));
+    if (isBatch(r)) title.appendChild(el('span', 'badge batch', i18n(startup ? 'Startup' : 'Batch')));
     if (r.e) title.appendChild(el('span', 'badge err', i18n(d.err && d.err.handled ? 'Handled error' : 'Error')));
     if (r.n1) title.appendChild(el('span', 'badge warn', i18n('N+1 suspected')));
-    const meta = head.appendChild(el('div', 'd-meta'));
+    const meta = left.appendChild(el('div', 'd-meta'));
     const add = (t) => meta.appendChild(el('span', null, t));
-    add(fmtMs(r.ms));
     if (!isBatch(r)) add(i18n('Status') + ' ' + r.s);
     add(new Date(r.ts).toLocaleString());
-    if (state.was === ALL) add(wasName(r.w));
+    if (state.was === ALL || state.listMode === 'pinned') add(wasName(r.w));
     if (r.th) add(i18n('Thread') + ' ' + r.th);
     if (r.async) add(i18n('Async (partial)'));
-    if (r.hc) add('HTTP ' + r.hc + ' · ' + fmtMs(r.ht || 0));
+
+    // 큰 숫자: 무엇이 시간을 썼는지 열자마자 보인다
+    const nums = head.appendChild(el('div', 'd-nums'));
+    const num = (label, value, cls) => {
+      const n = nums.appendChild(el('div', cls));
+      n.appendChild(el('span', null, label));
+      n.appendChild(el('b', null, value));
+    };
+    // SQL 과 외부 호출을 뺀 나머지가 앱 코드 시간이다
+    const code = Math.max(0, r.ms - (r.st || 0) - (r.ht || 0));
+    num(i18n('Duration'), fmtMs(startup ? startupMs(r) : r.ms));
+    if (startup) num('Bean', (r.beans || 0).toLocaleString());
+    else num(i18n('App code'), fmtMs(code), 'c-code');
+    num('SQL', r.sc ? fmtMs(r.st) : '-', 'c-sql');
+    if (r.hc || !startup) num(i18n('External call'), r.hc ? fmtMs(r.ht || 0) : '-', 'c-http');
     if (full.d) renderActions(head, r);
     if (!full.d) {
       box.appendChild(el('div', 'muted pad', i18n('Detail is not available for this request.')));
       return;
     }
 
-    const tabs = box.appendChild(el('div', 'tabs'));
-    const body = box.appendChild(el('div', 'tab-body'));
-    const flow = d.flow || [], https = d.http || [];
+    const cols = box.appendChild(el('div', 'd-cols' + (startup ? ' one' : '')));
+    const side = startup ? null : cols.appendChild(el('div', 'd-side'));
+    const main = cols.appendChild(el('div', 'd-body'));
+    const tabs = main.appendChild(el('div', 'tabs'));
+    const body = main.appendChild(el('div', 'tab-body'));
     const defs = [
+      ...(startup ? [['startup', i18n('Slowest'), () => renderStartup(body, flow, sqls, logs, d, r)]] : []),
       ['flow', i18n('Flow') + ' (' + (flow.length + (d.flowDrop || 0)) + ')', () => renderFlow(body, flow, sqls, logs, d, r)],
       ['sql', 'SQL (' + (r.sc || 0) + ')', () => renderSql(body, sqls, d, r)],
       // 외부 HTTP 호출이 있는 요청만 탭을 보인다
@@ -972,20 +1045,61 @@
       ['err', i18n('Error'), () => renderError(body, d.err)],
     ];
     const bySql = sqls.some(sqlHit) && (state.focusSql != null || !r.u.toLowerCase().includes(state.sqlQ)); // SQL 로 찾은 요청이면 SQL 탭부터
-    const pick = bySql ? 'sql' : flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
+    const auto = startup ? 'startup' : bySql ? 'sql' : flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
     const buttons = {};
     const show = (id) => {
       Object.keys(buttons).forEach((k) => buttons[k].classList.toggle('on', k === id));
       body.textContent = '';
+      body.scrollTop = 0;
       defs.find((x) => x[0] === id)[2]();
     };
+    const choose = (id) => { state.tab = id; show(id); };
     for (const [id, label] of defs) {
       const b = tabs.appendChild(el('button', null, label));
       if (id === 'err' && !d.err) b.disabled = true;
-      b.addEventListener('click', () => show(id));
+      b.addEventListener('click', () => choose(id));
       buttons[id] = b;
     }
-    show(pick);
+    if (side) renderSide(side, { r, d, flow, sqls, https, code, choose, buttons });
+    show(state.tab && buttons[state.tab] && !buttons[state.tab].disabled ? state.tab : auto);
+  }
+
+  /** 상세 왼쪽: 앱 코드·SQL·외부 호출이 차지한 비율과 가장 느린 곳 */
+  function renderSide(side, { r, d, flow, sqls, https, code, choose, buttons }) {
+    const total = Math.max(r.ms, 0.01);
+    side.appendChild(el('div', 'side-title', i18n('Where the time went')));
+    const part = (label, ms, n, cls, tab) => {
+      const row = side.appendChild(el(tab ? 'button' : 'div', 'part ' + cls + (n ? '' : ' zero')));
+      const top = row.appendChild(el('div', 'part-top'));
+      top.appendChild(el('span', null, label));
+      if (n) top.appendChild(el('span', 'badge', n.toLocaleString()));
+      top.appendChild(el('b', null, n || ms ? fmtMs(ms) : '-'));
+      top.appendChild(el('span', 'pct', n || ms ? Math.min(100, Math.round((ms / total) * 100)) + '%' : ''));
+      row.appendChild(el('div', 'part-bar')).appendChild(el('i')).style.width = Math.min(100, (ms / total) * 100) + '%';
+      if (tab) row.addEventListener('click', () => choose(tab));
+    };
+    part(i18n('App code'), code, flow.length + (d.flowDrop || 0), 'c-code', 'flow');
+    part('SQL', r.st || 0, r.sc || 0, 'c-sql', 'sql');
+    part(i18n('External call'), r.ht || 0, r.hc || 0, 'c-http', buttons.http && 'http');
+
+    // 메서드는 안쪽(메서드, SQL, 외부 호출)을 뺀 시간으로 견준다
+    const items = buildFlowTree(flow, sqls, [], https).nodes.map((k) => {
+      const inner = k.kids.reduce((a, x) => a + (x.type === 'sql' ? x.s.ms : x.type === 'http' ? x.h.ms : 0), 0);
+      return { cls: 'c-code', tab: 'flow', ms: Math.max(0, k.self - inner), text: (k.n.c || '').split('.').pop() + '.' + k.n.m };
+    });
+    sqls.forEach((s) => items.push({ cls: 'c-sql', tab: 'sql', ms: s.ms, text: s.mid || (s.q || '').replace(/\s+/g, ' ').trim().slice(0, 200) }));
+    https.forEach((h) => items.push({ cls: 'c-http', tab: 'http', ms: h.ms, text: h.m + ' ' + h.u.replace(/^\w+:\/\/[^/]+(?=\/)/, ''), full: h.m + ' ' + h.u }));
+    const top = items.filter((x) => x.ms >= 1).sort((a, b) => b.ms - a.ms).slice(0, 5);
+    if (!top.length) return;
+    side.appendChild(el('div', 'side-title', i18n('Slowest')));
+    for (const x of top) {
+      const row = side.appendChild(el('button', 'top-slow ' + x.cls));
+      row.appendChild(el('i'));
+      const t = row.appendChild(el('span', null, x.text));
+      t.title = x.full || x.text;
+      row.appendChild(el('b', null, fmtMs(x.ms)));
+      row.addEventListener('click', () => { if (buttons[x.tab]) choose(x.tab); });
+    }
   }
 
   // ---------------------------------------------------------------- 고정, 비교
@@ -1039,6 +1153,7 @@
 
   function renderActions(head, r) {
     const bar = head.appendChild(el('div', 'd-actions'));
+    if (isStartup(r)) { renderStartupActions(bar, r); return; }
     const pinned = state.pins.has(keyOf(r));
     const pin = bar.appendChild(el('button', 'btn' + (pinned ? ' on' : ''), '📌 ' + i18n(pinned ? 'Pinned' : 'Pin')));
     pin.title = i18n('Pinned requests are kept after the retention period, for before/after comparison');
@@ -1142,8 +1257,9 @@
 
     const body = box.appendChild(el('div', 'tab-body'));
     // 한 건끼리는 워밍업 등으로 흔들리므로, 실행이 다르면 각 실행의 같은 요청 전체를 중앙값·평균으로 먼저 보여준다
-    if (restarted) renderRunStats(body.appendChild(el('div')), a, b);
-    body.appendChild(el('div', 'cmp-title', i18n('These two requests')));
+    const startup = isStartup(a) && isStartup(b);
+    if (restarted && !startup) renderRunStats(body.appendChild(el('div')), a, b);
+    body.appendChild(el('div', 'cmp-title', i18n(startup ? 'These two startups' : 'These two requests')));
     const t = body.appendChild(el('table', 'cmp'));
     const hr = t.appendChild(el('thead')).appendChild(el('tr'));
     ['', 'Before', 'After', 'Change'].forEach((c) => hr.appendChild(el('th', null, i18n(c))));
@@ -1169,7 +1285,10 @@
       tr.appendChild(el('td', 'num', vb == null ? '-' : fmt(vb)));
       tr.appendChild(changeCell(va, vb, fmt, lowerIsBetter));
     };
-    row('Duration', a.ms, b.ms, fmtMs);
+    if (startup) {
+      row('Total', startupMs(a), startupMs(b), fmtMs);
+      row('Beans', a.beans || 0, b.beans || 0, fmtN);
+    } else row('Duration', a.ms, b.ms, fmtMs);
     row('SQL count', a.sc || 0, b.sc || 0, fmtN);
     row('SQL time', a.st || 0, b.st || 0, fmtMs);
     row('Log lines', a.lc || 0, b.lc || 0, fmtN);
@@ -1177,10 +1296,10 @@
       row('HTTP calls', a.hc || 0, b.hc || 0, fmtN);
       row('HTTP time', a.ht || 0, b.ht || 0, fmtMs);
     }
-    row('Methods traced', flowA.length + (da.flowDrop || 0), flowB.length + (db.flowDrop || 0), fmtN);
+    if (!startup) row('Methods traced', flowA.length + (da.flowDrop || 0), flowB.length + (db.flowDrop || 0), fmtN);
     const st = tb.appendChild(el('tr'));
     st.appendChild(el('td', null, i18n('Result')));
-    const res = (x) => el('td', 'num' + (x.e ? ' err-text' : ''), (isBatch(x) ? i18n('batch') : i18n('Status') + ' ' + x.s) + (x.e ? ' · ' + i18n('Error') : ''));
+    const res = (x) => el('td', 'num' + (x.e ? ' err-text' : ''), (isStartup(x) ? i18n(x.e ? 'Failed' : 'Started') : isBatch(x) ? i18n('batch') : i18n('Status') + ' ' + x.s) + (x.e ? ' · ' + i18n('Error') : ''));
     st.appendChild(res(a)); st.appendChild(res(b)); st.appendChild(el('td'));
 
 
@@ -1217,7 +1336,7 @@
         if (g.mid) td.appendChild(midLink(g.mid, res2[g.mid]));
         const q = td.appendChild(sqlEl('code', null, g.q));
         q.title = i18n('Click to expand');
-        q.addEventListener('click', () => q.classList.toggle('open'));
+        q.addEventListener('click', () => { q.classList.toggle('open'); paintSql(q); });
         const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
         tr.appendChild(cell(x.a));
         tr.appendChild(cell(x.b));
@@ -1262,10 +1381,14 @@
     // 흐름: 메서드별 호출 수와 시간
     const groupFlow = (list) => {
       const m = new Map();
-      for (const n of list) {
-        const k = n.c + '.' + n.m;
-        const g = m.get(k) || { c: n.c, m: n.m, n: 0, ms: 0, x: 0 };
-        g.n++; g.ms += n.ms; if (n.x) g.x++;
+      // 기동은 단계가 깊게 겹친다. 안쪽 단계를 뺀 자기 시간으로 비교해야 원인이 바로 보인다
+      const selfs = startup ? buildFlowTree(list, [], []).nodes.map((x) => Math.max(0, x.self)) : null;
+      for (let i = 0; i < list.length; i++) {
+        const n = list[i];
+        const name = startup ? n.m.replace(/^\(inner bean\)#[0-9a-f]+$/, '(inner bean)') : n.m; // # 뒤는 기동마다 바뀐다
+        const k = (n.k || '') + ' ' + n.c + '.' + name;
+        const g = m.get(k) || { c: n.c, m: name, k: n.k, n: 0, ms: 0, x: 0 };
+        g.n++; g.ms += selfs ? selfs[i] : n.ms; if (n.x) g.x++;
         m.set(k, g);
       }
       return m;
@@ -1274,21 +1397,23 @@
       const fa = groupFlow(flowA), fb = groupFlow(flowB);
       const fk = [...new Set([...fa.keys(), ...fb.keys()])].map((k) => ({ a: fa.get(k), b: fb.get(k) }))
         .map((x) => Object.assign(x, { diff: (x.b ? x.b.ms : 0) - (x.a ? x.a.ms : 0) }))
+        .filter((x) => !startup || Math.abs(x.diff) >= 5) // 기동 단계는 수백 개라 거의 같은 것은 뺀다
         .sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));
-      body.appendChild(el('div', 'cmp-title', i18n('Methods') + ' (' + fk.length + ')'));
+      body.appendChild(el('div', 'cmp-title', (startup ? i18n('Steps that changed by 5 ms or more, time without inner steps') : i18n('Methods')) + ' (' + fk.length + ')'));
       const ft = body.appendChild(el('table', 'cmp'));
       const h3 = ft.appendChild(el('thead')).appendChild(el('tr'));
-      ['Method', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, i18n(c))));
+      [startup ? 'Step' : 'Method', 'Before', 'After', 'Change'].forEach((c) => h3.appendChild(el('th', null, i18n(c))));
       const b3 = ft.appendChild(el('tbody'));
       for (const x of fk.slice(0, 100)) {
         const g = x.b || x.a;
-        const tr = b3.appendChild(el('tr', x.a && x.b ? '' : x.b ? 'added' : 'removed'));
+        // 1ms 미만인 기동 단계는 기록에 없다. 한쪽에만 있어도 새로 생겼다고 할 수 없다
+        const tr = b3.appendChild(el('tr', startup || (x.a && x.b) ? '' : x.b ? 'added' : 'removed'));
         const td = tr.appendChild(el('td', 'mname'));
-        if (!x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
-        if (!x.b) td.appendChild(el('span', 'badge', i18n('gone')));
+        if (!startup && !x.a) td.appendChild(el('span', 'badge warn', i18n('new')));
+        if (!startup && !x.b) td.appendChild(el('span', 'badge', i18n('gone')));
         if ((x.b && x.b.x) && !(x.a && x.a.x)) td.appendChild(el('span', 'badge err', i18n('threw')));
-        td.appendChild(methodLink(g.c, g.m));
-        const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : '-');
+        if (g.k) stepName(td, g); else td.appendChild(methodLink(g.c, g.m));
+        const cell = (v) => el('td', 'num', v ? '× ' + v.n + ' · ' + fmtMs(v.ms) : startup ? i18n('under 1 ms or none') : '-');
         tr.appendChild(cell(x.a));
         tr.appendChild(cell(x.b));
         tr.appendChild(changeCell(x.a ? x.a.ms : 0, x.b ? x.b.ms : 0, fmtMs));
@@ -1409,7 +1534,26 @@
     return out;
   }
   /** 색칠한 SQL 요소 */
-  const sqlEl = (tag, cls, text) => sqlNodes(text || '', el(tag, cls));
+  const SQL_LINE_MAX = 400; // 한 줄로 잘려 보이는 곳은 앞부분만 칠한다
+  // 긴 SQL 이 수백 개면 조각이 수십만 개가 되므로, 글자만 먼저 넣고 화면에 보일 때 칠한다
+  function paintSql(target, max = Infinity) {
+    const text = target.textContent;
+    const out = sqlNodes(text.slice(0, max));
+    if (text.length > max) out.appendChild(document.createTextNode(text.slice(max)));
+    target.replaceChildren(out);
+  }
+  const sqlSeen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      sqlSeen.unobserve(target);
+      paintSql(target, target.tagName === 'PRE' ? Infinity : SQL_LINE_MAX);
+    }
+  }, { rootMargin: '200px' });
+  const sqlEl = (tag, cls, text) => {
+    const e = el(tag, cls, text || '');
+    sqlSeen.observe(e);
+    return e;
+  };
 
   /** 긴 SQL 은 앞 몇 줄만 보이고 펼치기/접기로 전체를 본다 */
   function sqlText(q) {
@@ -1587,7 +1731,7 @@
       body.appendChild(el('div', 'muted', i18n('No application methods were traced in this request. Classes with @Controller, @Service, @Repository or @Component, and classes in your project packages, are traced.')));
       return;
     }
-    if (d.flowDrop) body.appendChild(el('div', 'banner', i18n('{n} more method calls were counted but not stored (limit 1000).', { n: d.flowDrop })));
+    if (d.flowDrop) body.appendChild(el('div', 'banner', i18n('{n} more method calls were counted but not stored (limit {max}).', { n: d.flowDrop, max: isStartup(r) ? 5000 : 1000 })));
     const { root } = buildFlowTree(flow, sqls, logs, d.http);
     const total = Math.max(r.ms, 0.01);
     // 자기 시간(자식 메서드 제외)이 가장 큰 곳과, 전체의 20% 이상인 곳을 느린 곳으로 강조
@@ -1603,8 +1747,8 @@
     legend.appendChild(el('span', 'err-key', i18n('threw')));
     const list = body.appendChild(el('div', 'flow'));
 
-    const bar = (o, ms) => {
-      const b = el('span', 'fbar');
+    const bar = (o, ms, cls) => {
+      const b = el('span', 'fbar' + (cls ? ' ' + cls : ''));
       const i = b.appendChild(el('i'));
       i.style.left = Math.min(100, (o / total) * 100) + '%';
       i.style.width = Math.max(0.5, Math.min(100, (ms / total) * 100)) + '%';
@@ -1614,7 +1758,7 @@
 
     function addRow(container, depth, cls) {
       const row = container.appendChild(el('div', 'frow ' + (cls || '')));
-      row.style.paddingLeft = 6 + depth * 16 + 'px';
+      row.style.setProperty('--indent', depth * 16 + 'px'); // 줄이 아니라 첫 칸만 민다. 막대가 시간축과 어긋나지 않는다
       return row;
     }
 
@@ -1634,13 +1778,16 @@
       const row = addRow(container, depth, (n.x ? 'threw' : n.xp ? 'passed' : '') + (hot ? ' hot' : ''));
       const tog = row.appendChild(el('span', 'tog', k.kids.length ? '▾' : ''));
       const name = row.appendChild(el('span', 'fname'));
-      name.appendChild(el('b', null, shortType(n.c)));
-      name.appendChild(document.createTextNode('.' + n.m));
-      name.title = n.c + '.' + n.m;
-      const go = row.appendChild(el('a', 'go', '↗'));
+      if (n.k) stepName(name, n);
+      else {
+        name.appendChild(el('b', null, shortType(n.c)));
+        name.appendChild(document.createTextNode('.' + n.m));
+        name.title = n.c + '.' + n.m;
+      }
+      const go = n.k && !stepOpens(n) ? el('a') : row.appendChild(el('a', 'go', '↗'));
       go.href = '#';
       go.title = i18n('Open in IntelliJ');
-      go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openMethod(n.c, n.m); });
+      go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (n.k) openStep(n); else openMethod(n.c, n.m); });
       if (k === hottest && k.self > 0) row.appendChild(el('span', 'badge warn', i18n('slowest')));
       if (n.xp) row.appendChild(el('span', 'xp', '↑ ' + i18n('exception passed through')));
       row.appendChild(el('span', 'fms', fmtMs(n.ms)));
@@ -1660,9 +1807,12 @@
       const row = addRow(container, depth, 'group');
       const tog = row.appendChild(el('span', 'tog', '▸'));
       const name = row.appendChild(el('span', 'fname'));
-      name.appendChild(el('b', null, shortType(g.n.c)));
-      name.appendChild(document.createTextNode('.' + g.n.m));
-      name.title = g.n.c + '.' + g.n.m;
+      if (g.n.k) stepName(name, g.n);
+      else {
+        name.appendChild(el('b', null, shortType(g.n.c)));
+        name.appendChild(document.createTextNode('.' + g.n.m));
+        name.title = g.n.c + '.' + g.n.m;
+      }
       row.appendChild(el('span', 'badge warn', '× ' + g.items.length));
       if (g.items.some((x) => x.n.x)) row.appendChild(el('span', 'badge err', i18n('Error')));
       row.appendChild(el('span', 'fms', fmtMs(g.ms)));
@@ -1687,10 +1837,11 @@
       q.title = s.q;
       row.appendChild(el('span', 'fms', fmtMs(s.ms)));
       row.appendChild(el('span', 'fself', ''));
-      row.appendChild(bar(s.o, s.ms));
+      row.appendChild(bar(s.o, s.ms, 'c-sql'));
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         row.classList.toggle('open');
+        paintSql(q);
       });
     }
 
@@ -1703,7 +1854,7 @@
       q.title = q.textContent;
       row.appendChild(el('span', 'fms', fmtMs(h.ms)));
       row.appendChild(el('span', 'fself', ''));
-      row.appendChild(bar(h.o, h.ms));
+      row.appendChild(bar(h.o, h.ms, 'c-http'));
     }
 
     function renderLogLeaf(container, k, depth) {
@@ -1718,6 +1869,11 @@
       row.appendChild(el('span', 'fbar empty'));
     }
 
+    // 시간 눈금: 막대와 같은 자리에 맞춘다
+    const axis = addRow(list, 0, 'faxis');
+    axis.appendChild(el('span', 'fname'));
+    const scale = axis.appendChild(el('span', 'fscale'));
+    [0, 0.25, 0.5, 0.75].forEach((p) => { scale.appendChild(el('span', null, p ? fmtMs(total * p) : '0')).style.left = p * 100 + '%'; });
     const head = addRow(list, 0, 'froot');
     head.appendChild(el('span', 'tog', ''));
     head.appendChild(el('span', 'fname', (isBatch(r) ? '' : r.m + ' ') + r.u));
@@ -1725,6 +1881,165 @@
     head.appendChild(el('span', 'fself', i18n('self')));
     head.appendChild(bar(0, r.ms));
     renderKids(list, root.kids, 1);
+  }
+
+  // ---------------------------------------------------------------- 앱 기동
+  /** JVM 시작부터 기동이 끝날 때까지 */
+  const startupMs = (r) => (r.pre || 0) + r.ms;
+  const STEP_KINDS = {
+    pre: 'JVM start', bean: 'Bean', mapper: 'MyBatis XML', jar: 'JAR scan', web: 'web.xml, annotations', scan: 'Component scan',
+    connect: 'DB connection', tomcat: 'Tomcat', context: 'Spring context', lifecycle: 'Lifecycle', runner: 'Runner',
+    app: 'App method', sql: 'SQL', http: 'HTTP', other: 'Other',
+  };
+  const STEP_HINTS = {
+    jar: 'Tomcat opens every JAR to look for TLDs and web fragments. JARs that have none can be skipped with a JarScanFilter in context.xml.',
+    web: 'Tomcat reads web.xml and scans classes for servlet annotations. metadata-complete="true" in web.xml turns the annotation scan off if you do not use them.',
+    scan: 'Spring reads every class under the scanned packages. Narrow the base packages if they are wider than needed.',
+    connect: 'Opening the first DB connections. Check the network, VPN and DNS if this is slow.',
+    sql: 'SQL that ran while the application was starting. Look for data loaded row by row or tables larger than you expect.',
+    http: 'Calls to other servers while the application was starting. A server that does not answer can hold the startup until the timeout.',
+    mapper: 'MyBatis parses the mapper XML files.',
+  };
+  const stepOpens = (n) => !!n.c && /^(bean|runner)$/.test(n.k);
+  // @Bean 메서드면 그 메서드, 아니면(이름이 같은 메서드가 없으면) 클래스가 열린다
+  const openStep = (n) => openMethod(n.c.split('$$')[0], /^[\w$]+$/.test(n.m) ? n.m : 'init');
+  const stepLabel = (n) => (n.k === 'mapper' ? n.m.replace(/\]$/, '').split(/[\\/]/).pop() : { webConfig: 'web.xml', listenerStart: 'listeners', filterStart: 'filters', loadOnStartup: 'load-on-startup servlets',
+    invokeBeanFactoryPostProcessors: 'classes and @Configuration', refresh: (n.c || '').split('.').pop(), run: (n.c || '').split('.').pop() }[n.k === 'bean' ? '' : n.m] || n.m);
+  /** 단계 이름: 종류 배지 + 이름 + (Bean 이면) 클래스 */
+  function stepName(box, n) {
+    box.appendChild(el('span', 'kind k-' + n.k, i18n(STEP_KINDS[n.k] || n.k)));
+    const cls = (n.c || '').split('.').pop();
+    // 패키지까지 붙은 Bean 이름(자동 설정 클래스 등)은 뒷부분만. 전체 이름은 마우스를 올리면 보인다
+    const label = n.k === 'bean' ? n.m.split('.').pop() : stepLabel(n);
+    box.appendChild(el('b', null, ' ' + label));
+    if (n.k === 'bean' && cls && cls !== label) box.appendChild(el('span', 'muted', ' ' + cls));
+    box.title = n.c + ' · ' + n.m;
+  }
+
+  /** 어디서 시간이 갔는지: 종류별 합과 느린 단계. 시간은 모두 안쪽 단계를 뺀 값이라 더하면 전체가 된다 */
+  function renderStartup(body, flow, sqls, logs, d, r) {
+    const { root, nodes } = buildFlowTree(flow, sqls, logs, d.http);
+    const total = Math.max(startupMs(r), 0.01);
+    const sum = { pre: r.pre || 0 }, count = {};
+    const add = (k, ms, n = 1) => { sum[k] = (sum[k] || 0) + ms; count[k] = (count[k] || 0) + n; };
+    let used = 0;
+    const leaves = (p) => {
+      const s = { sql: 0, sqlN: 0, http: 0, httpN: 0 };
+      for (const k of p.kids) {
+        if (k.type === 'sql') { s.sql += k.s.ms; s.sqlN++; }
+        if (k.type === 'http') { s.http += k.h.ms; s.httpN++; }
+      }
+      return s;
+    };
+    const rows = [];
+    const ownerOf = (k) => {
+      for (let i = k.i - 1, dp = k.n.dp; i >= 0; i--) {
+        if (nodes[i].n.dp >= dp) continue;
+        dp = nodes[i].n.dp;
+        if (/^(bean|runner)$/.test(nodes[i].n.k)) return nodes[i];
+      }
+      return null;
+    };
+    for (const k of nodes) {
+      const l = leaves(k);
+      const self = Math.max(0, k.self);
+      add(k.n.k || 'app', Math.max(0, self - l.sql - l.http));
+      used += self;
+      rows.push(Object.assign({ k, self }, l));
+    }
+    sqls.forEach((s) => add('sql', s.ms));
+    (d.http || []).forEach((h) => add('http', h.ms));
+    const rl = leaves(root);
+    add('other', Math.max(0, r.ms - used - rl.sql - rl.http), 0);
+
+    const pct = (ms) => Math.round((ms / total) * 100) + '%';
+    const bar = (ms) => {
+      const b = el('span', 'dbar');
+      b.appendChild(el('i')).style.width = Math.max(0.5, Math.min(100, (ms / total) * 100)) + '%';
+      return b;
+    };
+    body.appendChild(el('div', 'cmp-title', i18n('Where the time went')));
+    const kinds = body.appendChild(el('table', 'cmp su-kinds'));
+    const kb = kinds.appendChild(el('tbody'));
+    const sorted = Object.keys(sum).filter((k) => sum[k] >= 0.5).sort((x, y) => sum[y] - sum[x]);
+    for (const k of sorted) {
+      const tr = kb.appendChild(el('tr'));
+      const td = tr.appendChild(el('td'));
+      td.appendChild(el('b', null, i18n(STEP_KINDS[k])));
+      if (count[k]) td.appendChild(el('span', 'muted', ' × ' + count[k].toLocaleString()));
+      if (STEP_HINTS[k] && sum[k] >= total * 0.1) td.appendChild(el('div', 'hint-line', i18n(STEP_HINTS[k])));
+      tr.appendChild(el('td', 'num', fmtMs(sum[k])));
+      tr.appendChild(el('td', 'num', pct(sum[k])));
+      tr.appendChild(el('td', 'su-bar')).appendChild(bar(sum[k]));
+    }
+
+    body.appendChild(el('div', 'cmp-title', i18n('Slowest steps, time without inner steps')));
+    const t = body.appendChild(el('table', 'cmp su-steps'));
+    const hr = t.appendChild(el('thead')).appendChild(el('tr'));
+    ['Step', 'Self', 'Total', 'SQL', ''].forEach((c) => hr.appendChild(el('th', null, c && i18n(c))));
+    const tb = t.appendChild(el('tbody'));
+    for (const x of rows.sort((p, q) => q.self - p.self).slice(0, 30)) {
+      if (x.self < 1) break;
+      const n = x.k.n;
+      const tr = tb.appendChild(el('tr'));
+      const td = tr.appendChild(el('td', 'mname'));
+      if (n.k) stepName(td, n);
+      else { td.appendChild(el('span', 'kind k-app', i18n(STEP_KINDS.app))); td.appendChild(document.createTextNode(' ')); td.appendChild(methodLink(n.c, n.m)); }
+      if (!n.k || n.k === 'connect' || n.k === 'mapper') {
+        // 어느 Bean 을 만들다가 실행됐는지
+        const owner = ownerOf(x.k);
+        if (owner) td.appendChild(el('span', 'muted', ' ← ' + owner.n.m.split('.').pop())).title = owner.n.m;
+      }
+      if (stepOpens(n)) {
+        const go = td.appendChild(el('a', 'go', ' ↗'));
+        go.href = '#';
+        go.title = i18n('Open in IntelliJ');
+        go.addEventListener('click', (e) => { e.preventDefault(); openStep(n); });
+      }
+      if (n.x) td.appendChild(el('span', 'badge err', i18n('threw')));
+      tr.appendChild(el('td', 'num', fmtMs(x.self)));
+      tr.appendChild(el('td', 'num', fmtMs(n.ms)));
+      tr.appendChild(el('td', 'num', x.sqlN ? '× ' + x.sqlN + ' · ' + fmtMs(x.sql) : ''));
+      tr.appendChild(el('td', 'su-bar')).appendChild(bar(x.self));
+    }
+    if (r.small) body.appendChild(el('div', 'hint-line', i18n('{n} steps shorter than 1 ms are not listed ({t} in total).', { n: r.small.toLocaleString(), t: fmtMs(r.smallMs || 0) })));
+    if (d.flowDrop) body.appendChild(el('div', 'hint-line', i18n('{n} more steps were counted but not stored.', { n: d.flowDrop.toLocaleString() })));
+  }
+
+  function renderStartupActions(bar, r) {
+    const list = state.startups.filter((x) => x.w === r.w && x.u === r.u).sort((a, b) => b.ts - a.ts);
+    const prev = bar.appendChild(el('button', 'btn', i18n('Compare with previous startup')));
+    prev.disabled = !list.some((x) => x.ts < r.ts);
+    prev.addEventListener('click', () => comparePrevious(r, false));
+    const all = [...state.startups].sort((a, b) => b.ts - a.ts);
+    if (all.length < 2) return;
+    const sel = bar.appendChild(el('select', 'su-list'));
+    sel.title = i18n('Recent startups');
+    for (const x of all) {
+      const o = sel.appendChild(el('option', null, fmtDateTime(x.ts) + ' · ' + fmtMs(startupMs(x)) + ' · ' + x.u.split('.').pop() + (x.e ? ' · ' + i18n('Failed') : '')));
+      o.value = keyOf(x);
+      o.selected = keyOf(x) === keyOf(r);
+    }
+    sel.addEventListener('change', () => openDetail(all.find((x) => keyOf(x) === sel.value)));
+  }
+
+  /** 통계 줄의 기동 시간. 누르면 상세를 연다 */
+  async function loadStartups() {
+    const was = state.was;
+    if (!was) return;
+    let list;
+    try { list = await (await fetch('/api/startups?was=' + encodeURIComponent(was), { cache: 'no-store' })).json(); } catch (e) { return; }
+    if (was !== state.was || !Array.isArray(list)) return;
+    state.startups = list;
+    // 앱을 여러 개 띄우는 WAS 는 가장 최근 실행에서 제일 오래 걸린 앱을 보인다
+    const last = list.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
+    const run = last && list.filter((x) => x.w === last.w && x.id.split('-')[0] === last.id.split('-')[0]);
+    state.startup = run && run.reduce((a, b) => (b.ms > a.ms ? b : a));
+    $('startupTile').hidden = !state.startup;
+    if (state.startup) {
+      $('stStartup').textContent = fmtMs(startupMs(state.startup));
+      $('stStartup').classList.toggle('err', !!state.startup.e);
+    }
   }
 
   /** SQL 의 ? 를 바인드 값으로 채운다. 문자열·식별자 따옴표와 주석 안의 ? 는 건너뛴다. */
@@ -1856,11 +2171,13 @@
     max: localStorage.getItem('apm.max') || '',
     min: new Set((localStorage.getItem('apm.min') || '').split(',').filter(Boolean)),
   };
-  const PANES = { chart: 'Chart', list: 'Request list', detail: 'Request detail' };
+  const PANES = { chart: 'Chart', list: 'Request list' };
+  if (!PANES[layout.max]) layout.max = '';
+  layout.min.delete('detail'); // 예전 버전은 상세도 아래 영역이었다
 
   function applyLayout() {
     const b = document.body;
-    ['chart', 'list', 'detail'].forEach((p) => {
+    ['chart', 'list'].forEach((p) => {
       b.classList.toggle('max-' + p, layout.max === p);
       b.classList.toggle('min-' + p, layout.min.has(p) && layout.max !== p);
     });
@@ -1892,16 +2209,6 @@
       layout.min.delete(p);
     });
   });
-  // 최소화한 목록/상세는 세로 띠로 남는다. 띠를 눌러도 펼친다
-  ['list', 'detail'].forEach((p) => {
-    $(p + 'Pane').addEventListener('click', (e) => {
-      if (layout.min.has(p) && layout.max !== p && e.target.closest('.pane-head')) {
-        layout.min.delete(p);
-        applyLayout();
-      }
-    });
-  });
-
   /** 경계선 끌기. onMove(마우스 이벤트) 로 크기를 정하고, 더블클릭이면 reset. */
   function splitter(bar, onMove, reset) {
     bar.addEventListener('mousedown', (e) => {
@@ -1924,22 +2231,12 @@
     $('panel').style.height = h ? h + 'px' : '';
     if (h) localStorage.setItem('apm.panelH', h); else localStorage.removeItem('apm.panelH');
   };
-  const setListW = (w) => {
-    $('listPane').style.flexBasis = w ? w + 'px' : '';
-    if (w) localStorage.setItem('apm.listW', w); else localStorage.removeItem('apm.listW');
-  };
   splitter($('splitMain'), (ev) => {
     const main = document.querySelector('main').getBoundingClientRect();
     const h = Math.round(main.bottom - 16 - ev.clientY);
     setPanelH(Math.max(140, Math.min(h, main.height - 330)));
   }, () => setPanelH(0));
-  splitter($('splitPanel'), (ev) => {
-    const panel = $('panel').getBoundingClientRect();
-    const w = Math.round(ev.clientX - panel.left - 6);
-    setListW(Math.max(220, Math.min(w, panel.width - 300)));
-  }, () => setListW(0));
   if (localStorage.getItem('apm.panelH')) setPanelH(Number(localStorage.getItem('apm.panelH')));
-  if (localStorage.getItem('apm.listW')) setListW(Number(localStorage.getItem('apm.listW')));
   applyLayout();
 
   // ---------------------------------------------------------------- 이벤트
@@ -2006,7 +2303,27 @@
     draw();
   });
   $('closePanel').addEventListener('click', () => (isLive() ? resume() : closePanel()));
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') (isLive() ? resume() : closePanel()); });
+  const setPopMax = (on) => {
+    $('pop').classList.toggle('full', on);
+    $('popMax').textContent = on ? '❐' : '□';
+    $('popMax').title = i18n(on ? 'Restore' : 'Maximize');
+    localStorage.setItem('apm.popMax', on ? '1' : '0');
+  };
+  $('popMax').addEventListener('click', () => setPopMax(!$('pop').classList.contains('full')));
+  $('closeDetail').addEventListener('click', closeDetail);
+  $('popPrev').addEventListener('click', () => moveDetail(-1));
+  $('popNext').addEventListener('click', () => moveDetail(1));
+  // 바깥을 누르면 닫는다. 안에서 글자를 끌어 고르다 밖에서 놓은 것은 누른 곳이 안쪽이라 닫지 않는다
+  $('pop').addEventListener('mousedown', (e) => { if (e.target === $('pop')) closeDetail(); });
+  window.addEventListener('keydown', (e) => {
+    const open = !$('pop').hidden;
+    if (e.key === 'Escape') {
+      if (open) closeDetail(); else if (isLive()) resume(); else closePanel();
+    } else if (open && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
+      moveDetail(e.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
   const savedPeriod = localStorage.getItem('apm.period');
   if (savedPeriod && [...$('period').options].some((o) => o.value === savedPeriod)) $('period').value = savedPeriod;
   $('date').hidden = $('period').value !== 'date';
@@ -2018,6 +2335,28 @@
   setInterval(draw, 200);
   setInterval(updateStats, 1000);
   setInterval(loadWas, 5000);
+  setInterval(loadStartups, 3000);
+  $('startupTile').addEventListener('click', () => {
+    if (!state.startup) return;
+    pause();
+    openDetail(state.startup);
+  });
+  // 누를 때마다 자동 → 라이트 → 다크
+  const THEMES = { auto: ['◐', 'Auto'], light: ['☀', 'Light'], dark: ['☾', 'Dark'] };
+  const pickedTheme = () => (isTheme(localStorage.getItem('apm.theme')) ? localStorage.getItem('apm.theme') : 'auto');
+  function labelTheme() {
+    const [icon, name] = THEMES[pickedTheme()];
+    $('theme').textContent = icon;
+    $('theme').title = i18n('Theme') + ': ' + i18n(name) + ' · ' + i18n('Click to change. Auto follows the IDE or the operating system.');
+    $('theme').setAttribute('aria-label', i18n('Theme') + ': ' + i18n(name));
+  }
+  $('theme').addEventListener('click', () => {
+    const all = Object.keys(THEMES), next = all[(all.indexOf(pickedTheme()) + 1) % all.length];
+    localStorage.setItem('apm.theme', next);
+    redrawTheme();
+    labelTheme();
+    toast(i18n('Theme') + ': ' + i18n(THEMES[next][1]));
+  });
   $('lang').addEventListener('change', (e) => {
     localStorage.setItem('apm.lang', e.target.value);
     location.reload();
@@ -2032,6 +2371,8 @@
     }
     $('lang').value = lang;
     translateDom();
+    labelTheme();
+    setPopMax(localStorage.getItem('apm.popMax') === '1');
     applyLayout();
     updateStats();
     loadPins();

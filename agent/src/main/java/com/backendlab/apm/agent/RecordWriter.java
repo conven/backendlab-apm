@@ -6,6 +6,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -20,20 +24,27 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class RecordWriter implements Runnable {
     static final int QUEUE_SIZE = 10000;
+    static final String STARTUP_FILE = "startup.jsonl";
+    /** 기동 기록은 최근 것만 남긴다. 이 두 배가 넘으면 정리한다 */
+    static final int STARTUP_KEEP = 20;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private static volatile RecordWriter instance;
 
     private final File dir;
     private final ArrayBlockingQueue<String> queue = new ArrayBlockingQueue<String>(QUEUE_SIZE);
+    /** 앱 기동 기록. 요청과 섞이지 않게 startup.jsonl 에 따로 쓴다 */
+    private final ArrayBlockingQueue<String> startups = new ArrayBlockingQueue<String>(100);
     private final AtomicLong dropped = new AtomicLong();
     private final String pid;
+    private final long jvmStart;
     private OutputStream out;
     private String currentDay;
 
-    private RecordWriter(File dir, String pid) {
+    private RecordWriter(File dir, String pid, long jvmStart) {
         this.dir = dir;
         this.pid = pid;
+        this.jvmStart = jvmStart;
     }
 
     public static void start(AgentConfig config) throws IOException {
@@ -43,7 +54,7 @@ public final class RecordWriter implements Runnable {
         }
         String pid = currentPid();
         long jvmStart = ManagementFactory.getRuntimeMXBean().getStartTime();
-        RecordWriter w = new RecordWriter(dir, pid);
+        RecordWriter w = new RecordWriter(dir, pid, jvmStart);
         w.writeProcessFile(config.name(), jvmStart);
 
         StringBuilder sb = new StringBuilder(128);
@@ -73,6 +84,18 @@ public final class RecordWriter implements Runnable {
         }
     }
 
+    static void offerStartup(String line) {
+        RecordWriter w = instance;
+        if (w != null) {
+            w.startups.offer(line);
+        }
+    }
+
+    static long jvmStart() {
+        RecordWriter w = instance;
+        return w == null ? Long.MAX_VALUE : w.jvmStart;
+    }
+
     static String pid() {
         RecordWriter w = instance;
         return w == null ? "0" : w.pid;
@@ -82,6 +105,7 @@ public final class RecordWriter implements Runnable {
         while (true) {
             try {
                 String first = queue.poll(200, TimeUnit.MILLISECONDS);
+                writeStartups();
                 if (first == null) {
                     continue;
                 }
@@ -104,6 +128,7 @@ public final class RecordWriter implements Runnable {
         List<String> batch = new ArrayList<String>();
         queue.drainTo(batch);
         try {
+            writeStartups();
             write(batch);
         } catch (Throwable ignore) {
             // 종료 중
@@ -131,6 +156,26 @@ public final class RecordWriter implements Runnable {
         // 한 번에 써서 줄이 중간에 끊긴 채 보이는 시간을 줄인다 (읽는 쪽은 마지막 미완성 줄을 무시)
         out.write(sb.toString().getBytes(UTF8));
         out.flush();
+    }
+
+    private synchronized void writeStartups() throws IOException {
+        if (startups.isEmpty()) {
+            return;
+        }
+        List<String> lines = new ArrayList<String>();
+        startups.drainTo(lines);
+        StringBuilder sb = new StringBuilder();
+        for (String line : lines) {
+            sb.append(line).append('\n');
+        }
+        Path f = new File(dir, STARTUP_FILE).toPath();
+        Files.write(f, sb.toString().getBytes(UTF8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        List<String> all = Files.readAllLines(f, UTF8);
+        if (all.size() > STARTUP_KEEP * 2) {
+            Path tmp = new File(dir, STARTUP_FILE + ".tmp").toPath();
+            Files.write(tmp, all.subList(all.size() - STARTUP_KEEP, all.size()), UTF8);
+            Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private void writeProcessFile(String name, long jvmStart) throws IOException {

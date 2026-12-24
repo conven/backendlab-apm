@@ -118,6 +118,7 @@ public final class ApmWebServer {
                 case "/api/request" -> request(ex, query(ex));
                 case "/api/history" -> history(ex, query(ex));
                 case "/api/previous" -> previous(ex, query(ex));
+                case "/api/startups" -> startups(ex, query(ex));
                 case "/api/pinned" -> pinned(ex, query(ex));
                 case "/api/same" -> same(ex, query(ex));
                 case "/api/find" -> find(ex, query(ex));
@@ -473,6 +474,37 @@ public final class ApmWebServer {
         for (String line : History.sameRequests(dir.get(), target, new java.util.HashSet<>(List.of(pids.split(","))), SAME_MAX)) {
             out.add(summary(line));
         }
+        send(ex, 200, JSON, "[" + String.join(",", out) + "]");
+    }
+
+    private record StartupCache(long modified, long size, List<String> summaries) {
+    }
+
+    private final Map<Path, StartupCache> startupCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 앱 기동 기록 요약. 화면이 주기적으로 물으므로 파일이 바뀌었을 때만 다시 읽는다 */
+    private void startups(HttpExchange ex, Map<String, String> q) throws IOException {
+        List<Path> targets = targets(q.get("was"));
+        if (targets == null) {
+            send(ex, 404, "text/plain", "Unknown WAS");
+            return;
+        }
+        List<String> out = new ArrayList<>();
+        for (Path d : targets) {
+            Path f = d.resolve(History.STARTUP);
+            if (!Files.isRegularFile(f)) continue;
+            long modified = Files.getLastModifiedTime(f).toMillis(), size = Files.size(f);
+            StartupCache c = startupCache.get(f);
+            if (c == null || c.modified != modified || c.size != size) {
+                String prefix = "{\"w\":\"" + d.getFileName() + "\",";
+                List<String> list = new ArrayList<>();
+                for (String line : History.startupLines(d)) list.add(prefix + summary(line).substring(1));
+                c = new StartupCache(modified, size, list);
+                startupCache.put(f, c);
+            }
+            out.addAll(c.summaries);
+        }
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
         send(ex, 200, JSON, "[" + String.join(",", out) + "]");
     }
 

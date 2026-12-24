@@ -39,6 +39,8 @@
 
     <h3>Request detail</h3>
     <ul>
+      <li>Opens in a popup with the time split into app code, SQL and outgoing HTTP, and the slowest spots.
+          Move through the listed requests with the arrow keys.</li>
       <li><b>Flow</b>: the method tree from Controller to Service to Repository (Spring stereotypes, also custom meta-annotations,
           plus classes in your project packages). Slow methods and the method that threw an exception are highlighted,
           and SQL and warning logs appear under the method that ran them.</li>
@@ -51,6 +53,12 @@
       <li><b>Logs</b>: Logback and Log4j2 lines written by the request thread only.</li>
       <li><b>Error</b>: the exception and stack trace, including exceptions handled by Spring MVC that still return 200.
           Click a <code>File.java:line</code> in the stack trace to open that line.</li>
+    </ul>
+
+    <h3>Startup analysis</h3>
+    <ul>
+      <li>See where the startup time of your application went: component scan, beans, database connection, your own methods and SQL.</li>
+      <li>The slowest steps are listed with the bean they belong to. Compare with the previous startup to see what changed.</li>
     </ul>
 
     <h3>Compare before and after a change</h3>
@@ -105,7 +113,7 @@
     </ul>
 
     <p>The user interface is available in English and Korean and follows the IDE language.
-    The IDE tool window follows the light or dark IDE theme.</p>
+    The IDE tool window follows the light or dark IDE theme, or pick a theme with the button at the top.</p>
 
     <p><b>Developed by 구제근 · <a href="https://backend-lab.com">BackendLab</a></b><br/>
     Source code: <a href="https://github.com/conven/backendlab-apm">GitHub</a><br/>
@@ -146,6 +154,7 @@
 
     <h3>요청 상세</h3>
     <ul>
+      <li>팝업으로 열리고, 시간을 앱 코드·SQL·외부 호출로 나눠 보여주며 느린 곳을 짚어 줍니다. 방향키로 목록의 앞뒤 요청을 넘겨 봅니다.</li>
       <li><b>흐름</b>: Controller → Service → Repository 메서드 트리(Spring 스테레오타입, 사용자 정의 메타 어노테이션,
           프로젝트 패키지의 클래스). 느린 메서드와 예외가 난 메서드를 강조하고, SQL과 경고 로그를 실행한 메서드 아래에 보여줍니다.</li>
       <li><b>SQL</b>: 실행 순서대로 시간, MyBatis mapper ID, 바인드 값을 보여주고 예약어에 색을 칠합니다. "값 넣은 SQL 복사"로 바로 실행할 수 있는 SQL을 복사하고, 긴 SQL은 접어서 보여줍니다.
@@ -156,6 +165,12 @@
       <li><b>로그</b>: 그 요청을 처리한 스레드의 Logback, Log4j2 로그만 보여줍니다.</li>
       <li><b>에러</b>: 예외와 스택 트레이스. Spring MVC가 처리해 200으로 응답한 예외도 에러로 표시합니다.
           스택 트레이스의 <code>파일.java:줄</code>을 누르면 그 줄이 열립니다.</li>
+    </ul>
+
+    <h3>기동 분석</h3>
+    <ul>
+      <li>애플리케이션 기동 시간이 어디에 쓰였는지 봅니다: 컴포넌트 스캔, Bean, DB 연결, 내 메서드, SQL.</li>
+      <li>느린 단계를 어느 Bean에서 걸렸는지와 함께 보여주고, 직전 기동과 비교합니다.</li>
     </ul>
 
     <h3>수정 전후 비교</h3>

@@ -43,7 +43,17 @@ final class Skip implements ElementMatcher<TypeDescription> {
             "okhttp3.RealCall",
             "okhttp3.internal.connection.RealCall",
             "feign.Client$Default",
-            "feign.DefaultClient"));
+            "feign.DefaultClient",
+            // 앱 기동
+            "org.apache.catalina.core.StandardContext",
+            "org.apache.catalina.startup.ContextConfig",
+            "org.apache.tomcat.util.scan.StandardJarScanner",
+            "org.springframework.boot.SpringApplication",
+            "org.springframework.context.support.AbstractApplicationContext",
+            "org.springframework.context.support.PostProcessorRegistrationDelegate",
+            "org.springframework.context.support.DefaultLifecycleProcessor",
+            "org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory",
+            "org.apache.ibatis.builder.xml.XMLMapperBuilder"));
 
     /** 건너뛰는 패키지 안의 JDBC 드라이버 */
     private static final String[] KEEP_PREFIXES = {"org.apache.derby."};

@@ -95,6 +95,21 @@ class Tomcat9AgentTest {
             }
         });
         ctx.addServletMappingDecoded("/*", "demo");
+        // 기동 때 매퍼 XML 을 읽고 DB 에 붙는 앱
+        Context boot = tomcat.addContext("/boot", new File(".").getAbsolutePath());
+        boot.addLifecycleListener(e -> {
+            if ("configure_start".equals(e.getType())) boot.addServletContainerInitializer((c, sc) -> {
+                try (SqlSession s = new SqlSessionFactoryBuilder().build(Resources.getResourceAsStream("demo/mybatis-config.xml")).openSession(true)) {
+                    s.selectList("demo.findAll");
+                    new demo.SlowDriver().connect("jdbc:slow://me:secret@db/x?password=secret", null);
+                } catch (Exception ex) {
+                    throw new IllegalStateException(ex);
+                }
+            }, null);
+        });
+        // 기동에 실패하는 앱
+        Context bad = tomcat.addContext("/bad", new File(".").getAbsolutePath());
+        bad.addApplicationListener(BadListener.class.getName());
         tomcat.getConnector();
         tomcat.start();
         port = tomcat.getConnector().getLocalPort();
@@ -104,6 +119,56 @@ class Tomcat9AgentTest {
     static void stop() throws Exception {
         tomcat.stop();
         tomcat.destroy();
+    }
+
+    public static class BadListener implements javax.servlet.ServletContextListener {
+        @Override
+        public void contextInitialized(javax.servlet.ServletContextEvent e) {
+            throw new IllegalStateException("cannot start");
+        }
+    }
+
+    static String startup(String path) throws Exception {
+        long deadline = System.currentTimeMillis() + 2000;
+        java.nio.file.Path f = Records.dir().resolve("startup.jsonl");
+        while (System.currentTimeMillis() < deadline) {
+            if (Files.exists(f)) {
+                for (String l : Files.readAllLines(f)) {
+                    if (l.contains("\"u\":\"" + path + "\"")) return l;
+                }
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError(path + " startup not recorded");
+    }
+
+    @Test
+    void recordsApplicationStartup() throws Exception {
+        String r = startup("/boot");
+        assertTrue(r.contains("\"k\":\"startup\"") && r.contains("\"pre\":") && !r.contains("\"e\":1"), r);
+        assertTrue(r.contains("\"k\":\"mapper\"") && r.contains("demo-mapper.xml"), r);
+        assertTrue(r.contains("\"k\":\"connect\"") && r.contains("jdbc:slow://@db/x\"") && !r.contains("secret"), r);
+        assertTrue(r.contains("\"mid\":\"demo.findAll\""), r);
+
+        String bad = startup("/bad");
+        assertTrue(bad.contains("\"e\":1"), bad);
+        // 요청 기록에는 섞이지 않는다
+        assertTrue(Records.all().stream().noneMatch(l -> l.contains("\"k\":\"startup\"")));
+    }
+
+    /** 에이전트 클래스는 -javaagent 로만 들어온다 */
+    static String jdbcUrl(String url) throws Exception {
+        java.lang.reflect.Method m = Class.forName("com.backendlab.apm.agent.Trace").getDeclaredMethod("jdbcUrl", String.class);
+        m.setAccessible(true);
+        return (String) m.invoke(null, url);
+    }
+
+    @Test
+    void hidesAccountInJdbcUrl() throws Exception {
+        assertEquals("jdbc:oracle:thin:@//db:1521/X", jdbcUrl("jdbc:oracle:thin:me/pw@//db:1521/X"));
+        assertEquals("jdbc:mysql://@db/x", jdbcUrl("jdbc:mysql://me:p//w@db/x?password=1"));
+        assertEquals("jdbc:sqlserver://db:1433", jdbcUrl("jdbc:sqlserver://db:1433;user=a;password=b@c"));
+        assertEquals("jdbc:mariadb://db:3306/x", jdbcUrl("jdbc:mariadb://db:3306/x"));
     }
 
     @Test

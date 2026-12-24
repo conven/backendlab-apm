@@ -20,6 +20,8 @@ import java.util.function.Consumer;
  */
 final class History {
     static final String PINNED = "pinned.jsonl";
+    /** 앱 기동 기록(k:startup). 요청 파일과 따로 둔다 */
+    static final String STARTUP = "startup.jsonl";
     static final String REQ = "{\"t\":\"req\"";
     static final String START = "{\"t\":\"start\"";
     /** 이전 요청을 찾을 때 거슬러 올라가는 최대 일수 (보관 기간보다 조금 길게) */
@@ -140,7 +142,9 @@ final class History {
             String hit = first(dir.resolve(d + ".jsonl"), prefix);
             if (hit != null) return hit;
         }
-        return first(dir.resolve(PINNED), prefix);
+        // 기동 기록은 여러 날이 한 파일이라 pid 가 다시 쓰였을 수 있다. 시각까지 맞춘다
+        String startup = first(dir.resolve(STARTUP), prefix + ",\"ts\":" + ts + ",");
+        return startup != null ? startup : first(dir.resolve(PINNED), prefix);
     }
 
     private static String first(Path f, String prefix) throws IOException {
@@ -176,6 +180,10 @@ final class History {
             best[0] = line;
             bestTs[0] = t;
         };
+        if ("startup".equals(str(target, "k"))) {
+            eachLine(dir.resolve(STARTUP), check);
+            return best[0];
+        }
         eachLine(dir.resolve(PINNED), check);
         LocalDate today = day(ts);
         for (int i = 0; i <= LOOKBACK_DAYS; i++) {
@@ -234,6 +242,15 @@ final class History {
 
     static boolean pinned(Path dir, String id) throws IOException {
         return first(dir.resolve(PINNED), REQ + ",\"id\":\"" + id + "\"") != null;
+    }
+
+    /** 앱 기동 기록, 오래된 것부터 */
+    static List<String> startupLines(Path dir) throws IOException {
+        List<String> out = new ArrayList<>();
+        eachLine(dir.resolve(STARTUP), line -> {
+            if (line.startsWith(REQ) && line.endsWith("}")) out.add(line);
+        });
+        return out;
     }
 
     static List<String> pinnedLines(Path dir) throws IOException {

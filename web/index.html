@@ -60,6 +60,7 @@
   </div>
   <div class="spacer"></div>
   <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
+  <button id="theme" class="btn theme-btn"></button>
   <select id="lang" class="lang" title="Language">
     <option value="en">English</option>
     <option value="ko">한국어</option>
@@ -67,19 +68,22 @@
 </header>
 
 <main>
-  <section class="stats">
-    <div><span class="k">Requests</span><span id="stCount" class="v">0</span></div>
-    <div><span class="k">Errors</span><span id="stErr" class="v err">0</span></div>
-    <div><span class="k">Avg</span><span id="stAvg" class="v">-</span></div>
-    <div><span class="k">p95</span><span id="stP95" class="v">-</span></div>
-    <div><span class="k">Max</span><span id="stMax" class="v">-</span></div>
-    <span id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></span>
-  </section>
-
   <section class="chart-card">
-    <div class="chart-title"><span>Response time distribution <span id="wasLegend" class="was-legend"></span></span>
+    <div class="chart-title">
+      <span class="chart-name">Response time distribution</span>
+      <span class="stats">
+        <span><span class="k">Requests</span><b id="stCount">0</b></span>
+        <span><span class="k">Errors</span><b id="stErr">0</b></span>
+        <span><span class="k">Avg</span><b id="stAvg">-</b></span>
+        <span><span class="k">p95</span><b id="stP95">-</b></span>
+        <span><span class="k">Max</span><b id="stMax">-</b></span>
+        <button id="startupTile" class="stat-btn" title="See what took time while the application started" hidden><span class="k">Startup</span><b id="stStartup">-</b></button>
+      </span>
+      <span id="wasLegend" class="was-legend"></span>
+      <span class="spacer"></span>
       <button id="fitBtn" class="btn fit-btn" title="Zoom the time axis to where the requests are" hidden>Fit to data</button>
       <button id="liveBtn" class="live-btn" hidden></button>
+      <span id="conn" class="conn off"><span class="dot"></span><span id="connText">Disconnected</span></span>
       <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over restart-key">┆ restart</span> <span class="over">▲ above Y max</span></span>
       <span class="win-btns" data-pane="chart"></span>
     </div>
@@ -93,7 +97,7 @@
 
   <section id="panel" class="panel" hidden>
     <div id="splitMain" class="split-h" title="Drag to resize · Double-click to reset"></div>
-    <div id="listPane" class="list-pane" hidden>
+    <div id="listPane" class="list-pane">
       <div class="pane-head">
         <span id="listTitle"></span>
         <label class="field">Sort
@@ -107,16 +111,22 @@
         <button id="groupBtn" class="btn" title="Group the selected requests by URL">By URL</button>
         <button id="sqlGroupBtn" class="btn" title="Group the SQL of the selected requests by statement">By SQL</button>
         <span class="win-btns" data-pane="list"></span>
+        <button id="closePanel" class="close" title="Close (Esc)">✕</button>
       </div>
       <div class="list-scroll"><table id="list" class="list"></table></div>
     </div>
-    <div id="splitPanel" class="split-v" title="Drag to resize · Double-click to reset"></div>
-    <div id="detailPane" class="detail-pane">
-      <div class="pane-head"><span>Request detail</span><span class="win-btns" data-pane="detail"></span><button id="closePanel" class="close" title="Close (Esc)">✕</button></div>
-      <div id="detail" class="detail"><div class="muted pad">Select a request.</div></div>
-    </div>
   </section>
 </main>
+<div id="pop" class="pop" hidden>
+  <section id="detailPane" class="pop-win" role="dialog" aria-modal="true" aria-label="Request detail" tabindex="-1">
+    <div class="pop-bar"><span>Request detail</span>
+      <span id="popNav" class="pop-nav" hidden><button id="popPrev" class="wbtn" title="Previous request in the list (←)">‹</button><span id="popPos"></span><button id="popNext" class="wbtn" title="Next request in the list (→)">›</button></span>
+      <span class="spacer"></span>
+      <button id="popMax" class="wbtn">□</button>
+      <button id="closeDetail" class="close" title="Close (Esc)">✕</button></div>
+    <div id="detail" class="detail"></div>
+  </section>
+</div>
 <div id="toast" class="toast" hidden></div>
 <script src="i18n.js"></script>
 <script src="app.js"></script>

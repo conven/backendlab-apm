@@ -37,6 +37,22 @@ final class Reflect {
         }
     }
 
+    /** private 필드. 기동 때 몇 번만 읽으므로 캐시하지 않는다 */
+    static Object field(Object target, String name) {
+        for (Class<?> c = target == null ? null : target.getClass(); c != null; c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException e) {
+                // 상위 클래스에서 찾는다
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     static String str(Object target, String name) {
         Object v = call(target, name);
         return v == null ? null : String.valueOf(v);

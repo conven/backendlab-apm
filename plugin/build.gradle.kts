@@ -29,6 +29,16 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.9.2</h3>
+            <ul>
+              <li>Startup analysis: see where the application startup time went (component scan, beans, database connection,
+                  your own methods) and which steps were slow, and compare it with the previous startup</li>
+              <li>Request detail opens in a popup: time split into app code, SQL and outgoing HTTP, the slowest spots,
+                  and the flow on a time axis. Use the left and right arrow keys to move between the listed requests</li>
+              <li>Smaller statistics, so the chart gets more room</li>
+              <li>Theme button: auto, light or dark</li>
+              <li>Fixed: the dashboard was slow with requests that have many long SQL statements (since 0.9.1)</li>
+            </ul>
             <h3>0.9.1</h3>
             <ul>
               <li>URL filter: list the URLs of the period with counts and hide the ones you don't want to see,

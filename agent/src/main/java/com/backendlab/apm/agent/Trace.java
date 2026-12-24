@@ -28,6 +28,10 @@ public final class Trace {
     static final int MAX_PARAMS = 200;
     static final int MAX_PARAM_TEXT = 200;
     static final int MAX_HTTP = 500;
+    /** 기동 기록의 단계(Bean 등) 상한 */
+    static final int MAX_STARTUP_NODES = 5000;
+    /** 기동 기록에서 이보다 짧고 안에 아무것도 없는 단계는 건수와 시간만 센다 */
+    static final long STARTUP_MIN_NANOS = 1000000L;
 
     /** 외부 HTTP 호출 종류 (advice 가 넘긴다) */
     public static final int HTTP_SPRING = 1;
@@ -79,6 +83,14 @@ public final class Trace {
     private int logCount;
     private int logDropped;
     private int logDepth;
+
+    /** 앱 기동 기록이면 단계 노드의 상한과 정리가 다르다 */
+    private boolean startup;
+    /** SQL, 로그, HTTP 가 가리키는 가장 큰 노드 번호. 이 노드까지는 지우지 않는다 */
+    private int flowRef = -1;
+    private int beans;
+    private int smallNodes;
+    private long smallNanos;
 
     private Throwable error;
     /** Spring Batch 잡 저장소(메타데이터 테이블) 안에서 실행한 SQL 은 앱 SQL 이 아니라 남기지 않는다 */
@@ -177,6 +189,167 @@ public final class Trace {
         }
         CURRENT.remove();
         return t;
+    }
+
+    // ---------------------------------------------------------------- 앱 기동
+
+    /** 뿌리(기동 한 건)의 enter 값. nanoTime 과 섞이지 않게 정해 둔 값 */
+    private static final long STARTUP_ROOT = Long.MIN_VALUE;
+
+    /** @return 뿌리면 STARTUP_ROOT, 기동 안의 단계면 시작 nanoTime, 기동 중이 아니면 0 */
+    public static long startupEnter(String type, String method, Object self, Object[] args) {
+        Trace t = CURRENT.get();
+        try {
+            if (t == null) {
+                if (!"startInternal".equals(method) && !(type.endsWith(".SpringApplication") && "run".equals(method))) {
+                    return 0L;
+                }
+                t = new Trace();
+                t.startup = true;
+                CURRENT.set(t);
+                return STARTUP_ROOT;
+            }
+            if (!t.startup) {
+                return 0L; // 요청 중에 만드는 Bean 등은 남기지 않는다
+            }
+            Object a0 = args != null && args.length > 0 ? args[0] : null;
+            Object a1 = args != null && args.length > 1 ? args[1] : null;
+            String kind;
+            String cls = type;
+            String label = method;
+            if ("createBean".equals(method)) {
+                kind = "bean";
+                t.beans++;
+                label = String.valueOf(a0);
+                String bean = Reflect.str(a1, "getBeanClassName");
+                String factory = Reflect.str(a1, "getFactoryMethodName");
+                if (factory != null) {
+                    // @Bean 메서드: 만든 설정 클래스를 보여준다
+                    Object meta = Reflect.call(a1, "getFactoryMethodMetadata");
+                    String declaring = Reflect.str(meta, "getDeclaringClassName");
+                    cls = declaring != null ? declaring : bean != null ? bean : Reflect.str(a1, "getFactoryBeanName");
+                } else {
+                    cls = bean;
+                }
+            } else if ("connect".equals(method)) {
+                kind = "connect";
+                label = jdbcUrl(String.valueOf(a0));
+            } else if ("parse".equals(method)) {
+                kind = "mapper";
+                label = String.valueOf(Reflect.field(self, "resource"));
+            } else if ("scan".equals(method)) {
+                kind = "jar";
+                label = String.valueOf(a0);
+            } else if ("webConfig".equals(method)) {
+                kind = "web";
+            } else if ("invokeBeanFactoryPostProcessors".equals(method)) {
+                kind = "scan";
+            } else if ("refresh".equals(method)) {
+                kind = "context";
+                cls = self == null ? type : self.getClass().getName();
+            } else if ("doStart".equals(method)) {
+                kind = "lifecycle";
+                label = String.valueOf(a1);
+            } else if ("callRunner".equals(method)) {
+                kind = "runner";
+                cls = a0 == null ? type : a0.getClass().getName();
+                label = "run";
+            } else if ("startInternal".equals(method)) {
+                kind = "tomcat";
+                label = contextName(self);
+            } else if ("run".equals(method)) {
+                kind = "context";
+            } else {
+                kind = "tomcat";
+            }
+            return t.push(cls == null ? "" : cls, cut(label, MAX_PARAM_TEXT), kind);
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+
+    public static void startupExit(long start, Object self, Throwable thrown) {
+        if (start == 0L) {
+            return;
+        }
+        if (start != STARTUP_ROOT) {
+            flowExit(start, thrown);
+            return;
+        }
+        Trace t = CURRENT.get();
+        CURRENT.remove();
+        if (t == null) {
+            return;
+        }
+        try {
+            // Spring Boot DevTools 는 main 스레드의 run 을 예외로 끝내고 다른 스레드에서 다시 띄운다
+            if (thrown != null && thrown.getClass().getName().endsWith("SilentExitException")) {
+                return;
+            }
+            t.finishStartup(self, thrown);
+        } catch (Throwable ignore) {
+            // 앱으로 전파하지 않는다
+        }
+    }
+
+    private static String contextName(Object context) {
+        String path = Reflect.str(context, "getPath");
+        return path == null || path.isEmpty() ? "/" : path;
+    }
+
+    /** 접속 주소에서 옵션과 계정을 뺀다. jdbc:oracle:thin:user/pw@host, jdbc:x://user:pw@host */
+    static String jdbcUrl(String url) {
+        int end = url.length();
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c == '?' || c == ';') {
+                end = i;
+                break;
+            }
+        }
+        String u = url.substring(0, end);
+        int at = u.lastIndexOf('@');
+        if (at < 0) {
+            return u;
+        }
+        int from = u.indexOf("//");
+        if (from >= 0 && from < at) {
+            from += 2;
+        } else {
+            from = 0;
+            for (int n = 0; n < 3; n++) { // jdbc:제품:종류:
+                int colon = u.indexOf(':', from);
+                if (colon < 0 || colon > at) {
+                    break;
+                }
+                from = colon + 1;
+            }
+        }
+        return u.substring(0, from) + u.substring(at);
+    }
+
+    private void finishStartup(Object self, Throwable thrown) {
+        long nanos = System.nanoTime() - startNanos;
+        Object main = Reflect.call(self, "getMainApplicationClass");
+        String name = main instanceof Class ? ((Class<?>) main).getName()
+                : self != null && self.getClass().getName().endsWith("SpringApplication") ? "Spring Boot" : contextName(self);
+        Throwable err = thrown;
+        boolean failed = thrown != null;
+        if (!failed && "FAILED".equals(Reflect.str(self, "getStateName"))) {
+            // Tomcat 은 리스너 예외를 삼키고 상태만 FAILED 로 둔다
+            failed = true;
+            err = flowLastThrown;
+        }
+        StringBuilder sb = head(nanos);
+        sb.append(",\"k\":\"startup\",\"m\":\"STARTUP\",\"u\":");
+        Json.str(sb, cut(name, MAX_URI));
+        sb.append(",\"s\":0,\"pre\":").append(Math.max(0L, startMillis - RecordWriter.jvmStart()))
+                .append(",\"beans\":").append(beans);
+        if (smallNodes > 0) {
+            sb.append(",\"small\":").append(smallNodes).append(",\"smallMs\":");
+            ms(sb, smallNanos);
+        }
+        tail(sb, err, failed);
     }
 
     // ---------------------------------------------------------------- 앱이 처리한 예외
@@ -339,24 +512,28 @@ public final class Trace {
             return 0L;
         }
         try {
-            long now = System.nanoTime();
-            int index = -1;
-            if (t.flow.size() < MAX_METHODS) {
-                index = t.flow.size();
-                t.flow.add(new FlowNode(now, type, method, t.flowTop));
-            } else {
-                t.flowDropped++;
-            }
-            if (t.flowTop == t.flowStack.length) {
-                int[] grown = new int[t.flowStack.length * 2];
-                System.arraycopy(t.flowStack, 0, grown, 0, t.flowTop);
-                t.flowStack = grown;
-            }
-            t.flowStack[t.flowTop++] = index;
-            return now == 0L ? 1L : now;
+            return t.push(type, method, null);
         } catch (Throwable e) {
             return 0L;
         }
+    }
+
+    private long push(String type, String method, String kind) {
+        long now = System.nanoTime();
+        int index = -1;
+        if (flow.size() < (startup ? MAX_STARTUP_NODES : MAX_METHODS)) {
+            index = flow.size();
+            flow.add(new FlowNode(now, type, method, flowTop, kind));
+        } else {
+            flowDropped++;
+        }
+        if (flowTop == flowStack.length) {
+            int[] grown = new int[flowStack.length * 2];
+            System.arraycopy(flowStack, 0, grown, 0, flowTop);
+            flowStack = grown;
+        }
+        flowStack[flowTop++] = index;
+        return now == 0L ? 1L : now;
     }
 
     public static void flowExit(long start, Throwable thrown) {
@@ -382,6 +559,11 @@ public final class Trace {
                 } else {
                     n.passed = true;
                 }
+            } else if (t.startup && n.nanos < STARTUP_MIN_NANOS && index == t.flow.size() - 1 && index > t.flowRef) {
+                // 기동은 단계가 수천 개다. 짧고 안에 아무것도 없는 끝 노드는 지우고 건수만 센다
+                t.flow.remove(index);
+                t.smallNodes++;
+                t.smallNanos += n.nanos;
             }
         } catch (Throwable ignore) {
             // 앱으로 전파하지 않는다
@@ -390,7 +572,9 @@ public final class Trace {
 
     /** 지금 실행 중인 메서드 노드 번호, 없으면 -1 */
     private int currentNode() {
-        return flowTop > 0 ? flowStack[flowTop - 1] : -1;
+        int node = flowTop > 0 ? flowStack[flowTop - 1] : -1;
+        flowRef = Math.max(flowRef, node);
+        return node;
     }
 
     static final class FlowNode {
@@ -398,15 +582,18 @@ public final class Trace {
         final String type;
         final String method;
         final int depth;
+        /** 기동 단계 종류(bean, mapper, jar ...). 앱 메서드면 null */
+        final String kind;
         long nanos = -1L;
         String error;
         boolean passed;
 
-        FlowNode(long start, String type, String method, int depth) {
+        FlowNode(long start, String type, String method, int depth, String kind) {
             this.start = start;
             this.type = type;
             this.method = method;
             this.depth = depth;
+            this.kind = kind;
         }
     }
 
@@ -831,6 +1018,9 @@ public final class Trace {
                 Json.str(sb, n.type);
                 sb.append(",\"m\":");
                 Json.str(sb, n.method);
+                if (n.kind != null) {
+                    sb.append(",\"k\":\"").append(n.kind).append('"');
+                }
                 if (n.error != null) {
                     sb.append(",\"x\":");
                     Json.str(sb, n.error);
@@ -860,7 +1050,11 @@ public final class Trace {
             sb.append('}');
         }
         sb.append("}}");
-        RecordWriter.offer(sb.toString());
+        if (startup) {
+            RecordWriter.offerStartup(sb.toString());
+        } else {
+            RecordWriter.offer(sb.toString());
+        }
     }
 
     static String stack(Throwable err) {

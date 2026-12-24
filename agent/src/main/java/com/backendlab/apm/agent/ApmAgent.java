@@ -18,6 +18,7 @@ import com.backendlab.apm.agent.advice.QuartzAdvice;
 import com.backendlab.apm.agent.advice.ScheduledAdvice;
 import com.backendlab.apm.agent.advice.SpringBatchAdvice;
 import com.backendlab.apm.agent.advice.SpringBatchRepositoryAdvice;
+import com.backendlab.apm.agent.advice.StartupAdvice;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.dynamic.scaffold.MethodGraph;
@@ -136,6 +137,33 @@ public final class ApmAgent {
                 // Feign 12 이하는 Client.Default, 13 이상은 DefaultClient 에 구현이 있다
                 .type(namedOneOf("feign.Client$Default", "feign.DefaultClient"))
                 .transform(advice(FeignHttpAdvice.class, named("execute").and(takesArguments(2))))
+                // 앱 기동: 외부 Tomcat 은 StandardContext, Spring Boot 는 SpringApplication.run 이 한 건이고 나머지는 그 안의 단계
+                .type(named("org.apache.catalina.core.StandardContext"))
+                .transform(advice(StartupAdvice.class, named("startInternal").and(takesArguments(0))
+                        .or(namedOneOf("listenerStart", "filterStart").and(takesArguments(0)))
+                        .or(named("loadOnStartup").and(takesArguments(1)))))
+                .type(named("org.apache.catalina.startup.ContextConfig"))
+                .transform(advice(StartupAdvice.class, named("webConfig").and(takesArguments(0))))
+                .type(named("org.apache.tomcat.util.scan.StandardJarScanner"))
+                .transform(advice(StartupAdvice.class, named("scan").and(takesArguments(3))))
+                .type(named("org.springframework.boot.SpringApplication"))
+                .transform(advice(StartupAdvice.class, named("run").and(takesArguments(1)).and(takesArgument(0, String[].class))
+                        .or(named("callRunner").and(takesArguments(2)))))
+                .type(named("org.springframework.context.support.AbstractApplicationContext"))
+                .transform(advice(StartupAdvice.class, named("refresh").and(takesArguments(0))))
+                .type(named("org.springframework.context.support.PostProcessorRegistrationDelegate"))
+                .transform(advice(StartupAdvice.class, named("invokeBeanFactoryPostProcessors").and(takesArguments(2))
+                        .and(takesArgument(0, nameStartsWith("org.springframework.beans.factory.config.Configurable")))))
+                .type(named("org.springframework.context.support.DefaultLifecycleProcessor"))
+                .transform(advice(StartupAdvice.class, named("doStart").and(takesArgument(1, String.class))))
+                .type(named("org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory"))
+                .transform(advice(StartupAdvice.class, named("createBean").and(takesArguments(3))
+                        .and(takesArgument(0, String.class))))
+                .type(named("org.apache.ibatis.builder.xml.XMLMapperBuilder"))
+                .transform(advice(StartupAdvice.class, named("parse").and(takesArguments(0))))
+                .type(not(isInterface()).and(hasSuperType(named("java.sql.Driver"))))
+                .transform(advice(StartupAdvice.class, named("connect").and(takesArguments(2))
+                        .and(takesArgument(0, String.class)).and(not(isAbstract()))))
                 // 배치
                 .type(declaresMethod(isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))))
                 .transform(advice(ScheduledAdvice.class, isAnnotatedWith(namedOneOf(SCHEDULED, SCHEDULES))

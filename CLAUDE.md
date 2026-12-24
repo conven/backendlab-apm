@@ -79,6 +79,7 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 | 로그 | Logback, Log4j2 | 요청 스레드의 로그만 |
 | 외부 HTTP | Spring `AbstractClientHttpRequest.execute()`(RestTemplate, RestClient), Apache HttpClient 4/5 `InternalHttpClient`·`MinimalHttpClient.doExecute`, OkHttp `RealCall.execute()`(3.x `okhttp3.RealCall`, 4.x 이상 `okhttp3.internal.connection.RealCall`), Feign `Client$Default`·`DefaultClient.execute`(13 이상은 DefaultClient) | 겹치면(RestTemplate 안의 HttpClient 등) 호출 깊이로 가장 바깥만. `d.http`에 메서드·URL·상태·시간·`f`, 요약 `hc`(건수)·`ht`(시간). 응답 상태를 읽은 시점까지를 시간으로 잰다(HttpURLConnection은 상태를 읽을 때 응답을 기다림). WebClient(비동기), JDK `HttpURLConnection`·`java.net.http.HttpClient`(부트스트랩 클래스) 직접 호출은 제외 |
 | 배치 | `@Scheduled` 메서드, Quartz `Job.execute`, Spring Batch `AbstractJob.execute` | 요청처럼 한 건으로 기록(`k:batch`), 분포도에 네모로 표시. Spring Batch는 스텝이 실패해도 예외 없이 FAILED로 끝나므로 잡 상태로 에러를 정하고, 잡 저장소(`SimpleJobRepository`) 안의 메타데이터 SQL은 남기지 않는다 |
+| 앱 기동 | 한 건의 뿌리: `StandardContext.startInternal`(외부 Tomcat), `SpringApplication.run(String[])`. 단계: `createBean`, `invokeBeanFactoryPostProcessors`(컴포넌트 스캔), `refresh`, `DefaultLifecycleProcessor.doStart`, `callRunner`, `ContextConfig.webConfig`, `StandardJarScanner.scan`, `listenerStart`·`filterStart`·`loadOnStartup`, MyBatis `XMLMapperBuilder.parse`, JDBC `Driver.connect` | 요청과 같은 줄 형식(`k:startup`, 단계 종류는 흐름 노드의 `k`)으로 `startup.jsonl`에 따로 쓴다(최근 20~40건). `pre` = JVM 시작부터 기동 시작까지. 단계 상한 5,000, 1ms 미만이고 안이 빈 단계는 건수만(`small`). 접속 주소의 계정과 옵션은 지운다. 기동 스레드 밖의 작업은 안 보이고, 끝나지 않는 러너가 있으면 기록이 남지 않는다 |
 | 메서드 흐름 | `@Controller`, `@RestController`, `@Service`, `@Repository`, `@Component`(메타 어노테이션 포함) | 기본 켜짐, 에이전트 인자 `flow=false`로 끈다. 같은 이름 필드가 있는 getter/setter, DTO/VO/Entity, 프록시, 프레임워크 패키지, 예외 클래스 제외. jar에서 읽은 클래스(라이브러리, 사내 공통 jar)는 빼고 빌드 폴더·`WEB-INF/classes`·`BOOT-INF/classes`(Spring Boot 3.2+ fat jar의 `jar:nested:…/!BOOT-INF/classes/!/` 포함)의 프로젝트 클래스만 넣는다. 어노테이션 없는 클래스는 `packages=`(프로젝트 자동, jar 제외)와 `extra=`(사용자가 넣은 패키지, jar 안도 포함)로 추가한다. SQL과 로그는 실행한 메서드 노드를 가리킨다(`f`) |
 
 위 Tomcat 9, MyBatis 3.2.8, Spring 5.3 메서드는 소스에서 존재를 확인했다. 로그(Logback, Log4j2), 외부 HTTP(RestTemplate 기본·HttpClient 5 경유, HttpClient 4/5, OkHttp 3/5, Feign 13), `@Scheduled`, Quartz, 메서드 흐름, 에이전트를 붙인 상태의 디버거 핫스왑(JDI redefineClasses), Spring Batch 5.2(실제 JobRepository + H2)는 테스트로 확인했다.
@@ -97,16 +98,20 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 
 한 페이지에서 실시간과 이력을 모두 본다.
 
-- 위: WAS 선택, 기간(실시간, 10분, 1시간, 오늘, 날짜 선택), 에러만, URL 검색. 1366px 이상에서 한 줄. 연결 상태(실시간/이력)는 통계 줄 오른쪽
-- 가운데: 분포도. 가로 시각, 세로 응답시간, 에러는 빨간 점
-- 아래: 요청 목록과 상세
+- 위: WAS 선택, 기간(실시간, 10분, 1시간, 오늘, 날짜 선택), 에러만, URL 검색. 1366px 이상에서 한 줄. 연결 상태(실시간/이력)는 분포도 제목 줄
+- 가운데: 분포도. 가로 시각, 세로 응답시간, 에러는 빨간 점. 통계(요청·에러·평균·p95·최대·기동)는 제목 줄에 글자로 넣는다
+- 아래: 요청 목록(드래그했을 때만)
+- 상세는 팝업(같은 페이지 안, `#pop`)으로 띄운다. 위에 소요시간·앱 코드·SQL·외부 호출, 왼쪽에 비율 막대와 느린 곳 5개(누르면 그 탭), 오른쪽에 탭. 앱 코드 = 소요시간 - SQL - 외부 호출. 목록에서 열었으면 ‹ › 나 ←→ 로 앞뒤 요청(보던 탭 유지). Esc·바깥 누르기로 팝업만 닫고, 한 번 더 Esc 면 목록을 닫고 실시간으로. 폭 900px 이하면 왼쪽을 숨기고 화면을 채운다
+- 흐름의 막대는 위 시간 눈금과 같은 자리에 맞춘다(들여쓰기는 첫 칸만). 색은 초록 앱 코드, 파랑 SQL, 주황 외부 호출
 - 점 클릭은 상세로, 드래그는 요청 목록으로 간다. 드래그 네모와 마우스 표시 링은 캔버스가 아니라 HTML로 즉시 그린다(차트는 0.2초마다 다시 그림)
 - 목록의 "URL별": 고른 요청을 메서드+URL(쿼리 제외, WAS 전체면 WAS별)로 묶어 건수·에러·평균·p95·최대·총 시간(건수×평균)·SQL 평균을 보여준다. 줄을 누르면 그 URL 요청 목록으로 간다
 - 목록의 "SQL별": 고른 요청의 SQL을 문장별로 묶어 실행 횟수·요청 수·에러·평균·최대·총 시간과 mapper ID를 보여준다(재료는 `/api/sqls`, 묶기는 화면이 고른 요청으로). 요청당 5회 이상이면 `× N` 표시. 줄을 누르면 그 SQL을 실행한 요청 목록으로 가고, 상세는 SQL 탭에서 그 문장을 강조한다
 - 검색창은 URL·쿼리 파라미터(`?a=1`)와 SQL 문·mapper ID를 함께 찾는다. SQL은 목록 요약에 없어서 서버가 기간 안 상세에서 찾는다(`/api/find`, 소문자·공백 무시). 실시간이면 3초마다 다시 찾는다
 - URL 필터(검색창 옆 "URL" 버튼): 기간 안의 메서드+URL(쿼리 제외, 배치는 `BATCH 이름`)을 많은 순으로 보이고 체크를 풀면 숨긴다. 찾은 글자로 "모두 숨기기"를 하면 `*글자*` 패턴으로 저장해 앞으로 들어올 URL도 숨긴다(`*` = 아무 글자, 대소문자 무시). 숨기면 분포도·통계·목록 모두에서 빠진다(에러도). 저장은 `~/.backendlab-apm/excludes.txt`(한 줄에 하나, `GET/POST /api/excludes`), 브라우저와 IDE 도구 창이 같이 쓴다. 요청에는 포트를 기록하지 않는다(WAS 선택으로 구분)
 - 값 숨기기(IDE 설정 "화면에서 바인드 값 숨기기", 발표·화면 공유용): 켜면 서버가 상세를 보내기 전에 SQL 바인드 값(`"p"`)을 빼고 `"hv":1`을 붙인다. 바로 적용, 이미 기록된 요청에도 적용, 기록 파일은 그대로. URL 쿼리 문자열·로그·에러 메시지 속 값은 숨기지 않는다
-- SQL 색: 예약어·문자열·숫자·주석·`?`를 CSS 변수(`--sq-*`) 색으로. SQL 탭, N+1 안내, SQL별, 비교, 흐름의 SQL 줄. 글자는 textContent 로만 넣는다
+- 기동: 분포도 제목 줄의 "기동"(JVM 시작부터의 총 시간)을 누르면 상세가 열린다. "느린 곳" 탭은 종류별 합(더하면 전체)과 안쪽 단계를 뺀 시간이 긴 30개, 앱 메서드·DB 연결은 만들던 Bean(← 이름)을 같이 보인다. 직전 기동과 비교는 5ms 이상 달라진 단계만. 목록은 `/api/startups`. 분포도와 통계에는 넣지 않는다
+- 테마: 위쪽 아이콘 버튼(누를 때마다 자동 → 라이트 → 다크, `apm.theme`에 저장). 자동은 IDE 도구 창이면 IDE 테마, 브라우저면 OS 설정
+- SQL 색: 예약어·문자열·숫자·주석·`?`를 CSS 변수(`--sq-*`) 색으로. SQL 탭, N+1 안내, SQL별, 비교, 흐름의 SQL 줄. 글자는 textContent 로만 넣는다. 화면에 보일 때만 칠하고 한 줄로 잘리는 곳은 앞 400자만(펼치면 전체) 칠한다. 전부 칠하면 긴 SQL 수백 개에서 요소가 수십만 개가 된다
 - 에러 탭의 스택트레이스 `파일.java:줄`을 누르면 IDE에서 그 줄을 연다(`kind=line`, 중첩 클래스는 바깥 클래스 파일, 소스가 없으면 메서드로). 라이브러리 줄은 흐리게
 - 이력 보기의 "데이터 구간만": 가로축을 요청이 있는 구간(양옆 3%, 최소 1분)으로 좁힌다
 - 드래그하거나 과거를 고르면 차트를 멈추고 "새 요청 N건"을 표시한다. 누르면 실시간으로 돌아간다.
