@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src blob:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 사용 분포도</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #fff; --head: #fafbfc; --line: #e3e6eb; --line2: #f0f2f5; --text: #1f2328; --text2: #374151; --muted: #5f6773;
+  --grid: #eceef2; --axis: #c9ced6; --hover: #f4f7fd; --sel: #e8f0fe; --chip: #eef1f5; --acc: #1d4ed8;
+  --ok: #2f6fde; --bad: #d9580d; --none: #7b828c; --warn-bg: #fff4e0; --warn-text: #8a5000; --warn-line: #f5d59a; --good: #15803d; --err: #c62828;
+  --re: #2f6fde; --nw: #00a383; --out: #8b5cf6; --t-ai: #8b5cf6; --t-tool: #00a383;
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Malgun Gothic", "Noto Sans KR", sans-serif;
+}
+:root[data-theme=dark] {
+  --bg: #1e1f22; --card: #2b2d30; --head: #313338; --line: #3c3f44; --line2: #35373b; --text: #dfe1e5; --text2: #c9ccd1; --muted: #a3a9b0;
+  --grid: #35373b; --axis: #4e5157; --hover: #33373f; --sel: #2e436e; --chip: #393b40; --acc: #8ab4ff;
+  --ok: #548af7; --bad: #e8762e; --none: #8d939b; --warn-bg: #43361d; --warn-text: #f0b860; --warn-line: #6e5424; --good: #4cc37a; --err: #ff8a8e;
+  --re: #548af7; --nw: #00a888; --out: #9b7ff0; --t-ai: #9b7ff0; --t-tool: #00a888;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+button, select, input { font: inherit; color: var(--text); }
+button { cursor: pointer; }
+.btn, select, input[type=date], input[type=text], input[type=number] { padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+.btn:hover { background: var(--hover); }
+.btn.main { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+:root[data-theme=dark] .btn.main { color: #10182b; }
+.btn[aria-pressed=true] { background: var(--sel); border-color: var(--acc); }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 18px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.brand { font-size: 15px; font-weight: 600; margin-right: 8px; }
+.brand b { color: var(--ok); }
+.spacer { flex: 1; }
+.field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+main { padding: 12px 18px 40px; max-width: 1720px; margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.note { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-line); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+h1 { font-size: 20px; margin: 0 0 6px; } h2 { font-size: 14px; margin: 0 0 8px; } h3 { font-size: 13px; margin: 14px 0 6px; }
+code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+/* 처음 화면 */
+.start { max-width: 860px; margin: 24px auto; }
+.drop { border: 2px dashed var(--axis); border-radius: 10px; padding: 26px; text-align: center; margin: 14px 0; }
+.drop.over, body.over .drop { border-color: var(--acc); background: var(--sel); }
+.drop .btn { margin: 4px; }
+.start li { margin: 3px 0; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; }
+progress { width: 100%; height: 10px; accent-color: var(--acc); }
+/* 위 숫자 */
+.top { display: grid; grid-template-columns: minmax(420px, 5fr) 7fr; gap: 10px; margin-bottom: 10px; }
+.kpis { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: flex-end; }
+.kpi span { display: block; color: var(--muted); font-size: 12px; }
+.kpi b { font-size: 18px; font-weight: 600; } .kpi.hero b { font-size: 30px; line-height: 1.15; }
+.tops { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.topb { text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.topb:hover { background: var(--hover); } .topb[aria-pressed=true] { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+.topb b { font-size: 13px; } .topb .amt { font-size: 16px; font-weight: 600; }
+.dia { display: inline-block; width: 9px; height: 9px; background: var(--bad); transform: rotate(45deg); margin: 0 6px 0 2px; }
+.cir { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 5px; }
+.box { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--none); margin-right: 5px; }
+/* 분포도 + 오른쪽 */
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 10px; align-items: start; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--card); padding: 4px 11px; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; } .seg button[aria-pressed=true] { background: var(--sel); color: var(--acc); font-weight: 600; }
+.legend { color: var(--muted); font-size: 12px; } .legend span { margin-right: 12px; white-space: nowrap; }
+.wrap { position: relative; height: 340px; }
+canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.sel-box { position: absolute; pointer-events: none; border: 1px dashed var(--acc); background: rgba(47,111,222,.1); }
+.ring { position: absolute; pointer-events: none; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid var(--text); border-radius: 50%; }
+.tip { position: absolute; pointer-events: none; background: rgba(31,35,40,.95); color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; max-width: 360px; word-break: break-all; z-index: 3; }
+.empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; }
+.list-card { margin-top: 10px; padding: 0; overflow: hidden; }
+.list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.scroll { overflow: auto; max-height: 460px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { position: sticky; top: 0; background: var(--head); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1; }
+td { padding: 5px 8px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.p { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#list tbody tr { cursor: pointer; } #list tbody tr:hover td { background: var(--hover); } #list tbody tr.on td { background: var(--sel); }
+.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--text2); margin-right: 4px; }
+.tag.warn { background: var(--warn-bg); color: var(--warn-text); }
+.side { position: sticky; top: 58px; max-height: calc(100vh - 70px); overflow: auto; }
+.side .title { font-size: 14px; font-weight: 600; word-break: break-all; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.nums span { display: block; font-size: 11px; color: var(--muted); } .nums b { font-size: 16px; font-weight: 600; }
+.stack { display: flex; gap: 2px; height: 14px; margin: 4px 0 6px; } .stack i { display: block; min-width: 2px; border-radius: 2px; }
+.rows { display: grid; grid-template-columns: auto 1fr auto auto; gap: 2px 8px; align-items: center; }
+.rows i { width: 10px; height: 10px; border-radius: 2px; } .rows .num { font-variant-numeric: tabular-nums; }
+.find { border: 1px solid var(--warn-line); border-left: 4px solid var(--bad); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.find .h { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.find .do { margin-top: 5px; } .find .f { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.price input { width: 76px; text-align: right; padding: 3px 6px; } .price td, .price th { padding: 3px 6px; } .price input.chg { border-color: var(--bad); }
+.foot { margin-top: 14px; }
+@media (max-width: 1080px) { .grid, .top { grid-template-columns: minmax(0, 1fr); } .side { position: static; max-height: none; } .cols { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .tops { grid-template-columns: 1fr; } main, .bar { padding-left: 10px; padding-right: 10px; } .opt { display: none; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">AI 사용 <b>분포도</b></div>
+  <span id="filters" hidden>
+    <label class="field">프로젝트 <select id="proj"></select></label>
+    <label class="field">기간 <select id="period">
+      <option value="all">전체</option><option value="today">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option><option value="custom">직접 고르기</option>
+    </select></label>
+    <span id="dates" hidden><input type="date" id="d0" aria-label="시작 날짜"> ~ <input type="date" id="d1" aria-label="끝 날짜"></span>
+  </span>
+  <div class="spacer"></div>
+  <span id="tools" hidden>
+    <button class="btn" id="hide" aria-pressed="false">프롬프트 숨기기</button>
+    <button class="btn" id="priceBtn">단가 표</button>
+    <button class="btn" id="add">폴더 더하기</button>
+    <button class="btn" id="reset">처음으로</button>
+  </span>
+  <label class="field">테마 <select id="theme"><option value="auto">자동</option><option value="light">라이트</option><option value="dark">다크</option></select></label>
+</header>
+<input type="file" id="pick" webkitdirectory multiple hidden>
+<main>
+  <section id="busy" class="card" hidden>
+    <h2 id="busyT">읽는 중</h2><progress id="busyP" max="1" value="0"></progress>
+    <p><span id="busyS" class="muted"></span> <button class="btn" id="cancel">취소</button></p>
+  </section>
+  <section id="fail" class="note" hidden></section>
+  <section id="start" class="start">
+    <h1>내 프롬프트마다 돈이 얼마나, 왜 들었는지 봅니다</h1>
+    <p class="muted">Claude Code가 내 PC에 남긴 기록을 읽어 점으로 찍습니다. 점 하나가 내가 보낸 프롬프트 1건입니다.</p>
+    <div class="drop" id="drop">
+      <p><b>기록 폴더를 여기에 끌어다 놓으세요</b></p>
+      <button class="btn main" id="choose">폴더 고르기</button> <button class="btn" id="sample">예시 데이터 보기</button>
+      <p class="muted small">이 페이지는 외부로 아무것도 보내지 않습니다. 브라우저가 “업로드하시겠습니까?”라고 물어도 이 브라우저 안에서만 읽습니다.</p>
+    </div>
+    <div class="cols">
+      <div><h3>기본 위치</h3>
+        <ul><li>Windows: <code>C:\Users\사용자\.claude\projects</code></li><li>Mac, Linux: <code>~/.claude/projects</code></li></ul>
+        <h3><code>.claude</code>가 안 보이면 (숨김 폴더)</h3>
+        <ul><li>Windows: 선택 창의 주소 줄에 <code>%USERPROFILE%\.claude</code>를 붙여 넣고 Enter. 또는 탐색기 보기 → 표시 → 숨긴 항목</li>
+        <li>Mac: 선택 창에서 <code>⌘ ⇧ .</code> 을 누르거나, <code>⌘ ⇧ G</code> 를 누르고 <code>~/.claude/projects</code> 입력</li></ul></div>
+      <div><h3>거기에 없으면</h3>
+        <ul><li>환경 변수 <code>CLAUDE_CONFIG_DIR</code>를 썼다면 그 폴더 안의 <code>projects</code></li>
+        <li>WSL에서 썼다면 <code>\\wsl$\배포판\home\사용자\.claude\projects</code></li>
+        <li>기록은 기본 30일 뒤 지워집니다. 더 오래 두려면 <code>settings.json</code>의 <code>cleanupPeriodDays</code>를 늘리세요.</li>
+        <li><code>.claude</code>나 그 위 폴더를 골라도 안에서 찾습니다. 여러 폴더를 더할 수도 있습니다.</li></ul></div>
+    </div>
+  </section>
+  <section id="app" hidden>
+    <div id="sampleNote" class="note" hidden>예시 데이터입니다. 실제 사용 기록이 아닙니다.</div>
+    <div class="top">
+      <div class="card"><div class="kpis" id="kpis"></div><div id="kpiNote" class="small muted" style="margin-top:6px"></div></div>
+      <div class="card"><h2>가장 큰 비효율 <span class="muted small">누르면 해당 점만 강조합니다. 금액은 추정입니다</span></h2><div class="tops" id="tops"></div></div>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="card">
+          <div class="chart-head">
+            <div class="seg" id="metric" role="group" aria-label="세로축"><button data-m="cost">비용</button><button data-m="dur">걸린 시간</button><button data-m="tok">토큰</button></div>
+            <label class="field">세로 최대 <select id="ymax"><option value="auto">자동</option><option value="p95">95%까지 (넘으면 ▲)</option></select></label>
+            <div class="legend"><span><i class="cir"></i>요청</span><span><i class="dia"></i>비효율 있음</span><span id="lgNone"><i class="box"></i>단가 없음</span></div>
+            <span class="muted small opt">점을 누르면 상세, 드래그하면 묶어서 봅니다</span>
+          </div>
+          <div class="wrap"><canvas id="cv" role="img" aria-label="요청별 분포도. 같은 내용을 아래 표에서도 볼 수 있습니다."></canvas>
+            <div class="sel-box" id="selBox" hidden></div><div class="ring" id="ring" hidden></div><div class="tip" id="tip" hidden></div><div class="empty" id="empty" hidden>이 조건에 맞는 요청이 없습니다</div></div>
+        </div>
+        <div class="card list-card"><div class="list-head"><b id="listT"></b><button class="btn small" id="clearSel" hidden>선택 풀기 ✕</button><span class="spacer"></span>
+          <label class="field">정렬 <select id="sort"><option value="cost">비용 큰 순</option><option value="saved">절약액 큰 순</option><option value="time">최근 순</option></select></label></div>
+          <div class="scroll"><table id="list"><thead><tr><th>시각</th><th>프롬프트</th><th>프로젝트</th><th class="num">비용</th><th class="num">시간</th><th class="num">호출</th><th>비효율</th></tr></thead><tbody></tbody></table></div></div>
+      </div>
+      <aside class="card side" id="side"></aside>
+    </div>
+    <section class="card price" id="price" style="margin-top:10px" hidden></section>
+    <div class="foot muted small" id="foot"></div>
+  </section>
+</main>
+
+<script id="engine">
+/* 계산 엔진. DOM 을 쓰지 않는다. 화면, 워커, 자동 테스트가 같은 코드를 쓴다. */
+const AiUsage = (() => {
+  'use strict';
+  // ---------------------------------------------------------------- 기준값 (한곳에 모은다)
+  const LIMITS = {
+    ctxTokens: 200000,      // 규칙 1: 요청 시작 때 앞 대화가 이보다 크면
+    idleMs: 3600000,        // 규칙 2: 이만큼 넘게 쉬었다가
+    rewarmTokens: 20000,    // 규칙 2: 앞 대화를 이만큼 이상 캐시에 다시 썼으면
+    writeTokens: 500,       // 규칙 3: 이보다 작은 파일은 보지 않는다
+    editRatio: 0.3,         // 규칙 3: 바뀐 양을 모를 때 Edit 로 고치면 든다고 본 비율(가정)
+    editMax: 0.7,           // 규칙 3: 실제로 이보다 많이 바뀌었으면 통째로 쓸 만했다고 본다
+    resultTokens: 20000,    // 규칙 4: 도구 결과 하나가 이 이상이면
+    resultKeep: 5000,       // 규칙 4: 필요한 부분만 읽었을 때 남는 크기(가정)
+    keepTokens: 50000,      // 정리(/compact) 뒤에 남는 맥락(가정)
+    summaryTokens: 5000,    // 정리할 때 쓰는 요약 길이(가정)
+    asciiPerToken: 3.5,     // 글자 수로 토큰 추정: 영문·기호 3.5자, 그 밖(한글 등) 1자를 1토큰으로
+    webSearch: 0.01,        // 웹 검색 1번 $ (1,000번에 $10)
+  };
+  // ---------------------------------------------------------------- 단가 ($ / 100만 토큰)
+  const CHECKED = { date: '2026-12-31', url: 'https://platform.claude.com/docs/en/about-claude/pricing' };
+  const P = (name, i, w5, w1, r, o, x) => ({ name, i, w5, w1, r, o, ...x });
+  const FAST = { fast: 2 }; // 빠른 모드 단가가 문서에 있는 모델. 입력·출력 모두 기본의 2배
+  const PRICES = {
+    'claude-fable-5-2': P('Fable 5.2', 8, 10, 16, 0.2, 40, FAST), 'claude-mythos-5-2': P('Mythos 5.2', 8, 10, 16, 0.2, 40, FAST),
+    'claude-fable-5-1': P('Fable 5.1', 10, 12.5, 20, 0.25, 50), 'claude-mythos-5-1': P('Mythos 5.1', 10, 12.5, 20, 0.25, 50),
+    'claude-fable-5': P('Fable 5', 10, 12.5, 20, 1, 50), 'claude-mythos-5': P('Mythos 5', 10, 12.5, 20, 1, 50),
+    'claude-opus-5-6': P('Opus 5.6', 4, 5, 8, 0.2, 20, FAST), 'claude-opus-5-5': P('Opus 5.5', 4, 5, 8, 0.2, 20, FAST),
+    'claude-opus-5': P('Opus 5', 5, 6.25, 10, 0.5, 25, FAST),
+    'claude-opus-4-8': P('Opus 4.8', 5, 6.25, 10, 0.5, 25), 'claude-opus-4-7': P('Opus 4.7', 5, 6.25, 10, 0.5, 25),
+    'claude-opus-4-6': P('Opus 4.6', 5, 6.25, 10, 0.5, 25), 'claude-opus-4-5': P('Opus 4.5', 5, 6.25, 10, 0.5, 25),
+    'claude-opus-4-1': P('Opus 4.1', 15, 18.75, 30, 1.5, 75), 'claude-opus-4': P('Opus 4', 15, 18.75, 30, 1.5, 75),
+    'claude-sonnet-5-6': P('Sonnet 5.6', 2, 2.5, 4, 0.1, 10), 'claude-sonnet-5-5': P('Sonnet 5.5', 2, 2.5, 4, 0.1, 10),
+    'claude-sonnet-5': P('Sonnet 5', 2, 2.5, 4, 0.2, 10), 'claude-sonnet-4-6': P('Sonnet 4.6', 3, 3.75, 6, 0.3, 15),
+    'claude-sonnet-4-5': P('Sonnet 4.5', 3, 3.75, 6, 0.3, 15), 'claude-sonnet-4': P('Sonnet 4', 3, 3.75, 6, 0.3, 15),
+    'claude-haiku-5-5': P('Haiku 5.5 (프롬프트 10만 토큰까지)', 0.1, 0.125, 0.2, 0.01, 0.5, { over: 100000 }),
+    'claude-haiku-5-5#over': P('Haiku 5.5 (10만 토큰 초과)', 0.5, 0.625, 1, 0.05, 2.5),
+    'claude-haiku-4-5': P('Haiku 4.5', 1, 1.25, 2, 0.1, 5),
+  };
+  /** 날짜, 클라우드 접두사, [1m] 을 떼어 단가 표의 이름으로 맞춘다 */
+  const modelKey = (m) => String(m || '알 수 없음').slice(0, 80).replace(/\[1m\]$/i, '').replace(/^(?:[a-z-]+\.)?anthropic\./, '')
+    .replace(/-v\d+(?::\d+)?$/, '').replace(/[-@]20\d{6}$/, '');
+
+  // ---------------------------------------------------------------- 글자 다루기
+  /** 원문을 붙잡지 않는 짧은 복사본. slice 만 하면 브라우저가 긴 원문을 계속 들고 있을 수 있다 */
+  const copy = (s) => JSON.parse(JSON.stringify(s));
+  const short = (s, n) => {
+    const a = Array.from(s.slice(0, n * 8).replace(/\s+/g, ' ').trim());
+    return copy(a.slice(0, n).join('') + (a.length > n || s.length > n * 8 ? '…' : ''));
+  };
+  const leaf = (p) => copy(String(p).split(/[\\/]/).filter(Boolean).pop() || '').slice(0, 80);
+  function hash(s) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return 4294967296 * (2097151 & b) + (a >>> 0);
+  }
+  function estTokens(s) {
+    let other = 0;
+    for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) other++;
+    return Math.round((s.length - other) / LIMITS.asciiPerToken + other);
+  }
+  const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+  const n0 = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+  // ---------------------------------------------------------------- 줄 하나 → 작은 사실
+  const UNUSED = new Set(['summary', 'file-history-snapshot', 'file-history-delta', 'progress', 'queue-operation', 'last-prompt', 'custom-title', 'ai-title',
+    'agent-name', 'agent-color', 'agent-setting', 'tag', 'mode', 'permission-mode', 'pr-link', 'worktree-state', 'content-replacement', 'attribution-snapshot',
+    'api-request-route', 'atis-latch', 'data-flow-records', 'tools-used', 'call-started', 'started', 'result']);
+  const KNOWN = (t) => t === 'user' || t === 'assistant' || t === 'system' || t === 'attachment' || UNUSED.has(t);
+  const INJECTED = /<(system-reminder|ide_opened_file|ide_selection|ide_diagnostics)>[\s\S]*?<\/\1>/g;
+  const FROM_SYSTEM = /^(?:<(?:local-command-|bash-std|task-notification|user-prompt-submit-hook|teammate-message|command-(?:args|contents))|\[Request interrupted by user|Caveat: The messages below were generated)/;
+  const EXTERNAL = '예약 실행·외부 메시지';
+
+  function newFile(path) {
+    const m = /(?:^|[\\/])([^\\/]+)[\\/]subagents[\\/]/.exec(path), base = leaf(path).replace(/\.jsonl$/i, '');
+    const agent = /^agent-(.+)$/.exec(base);
+    return { sid: m ? m[1] : base, agent: agent ? agent[1] : m ? base : null, cwd: null, proj: null, ev: [],
+      stat: { lines: 0, broken: 0, unknown: 0, unused: 0, types: {} }, tmp: { calls: new Map(), roots: new Map() } };
+  }
+
+  function readUsage(u) {
+    const cc = isObj(u.cache_creation) ? u.cache_creation : null;
+    const w = n0(u.cache_creation_input_tokens), w1 = cc ? n0(cc.ephemeral_1h_input_tokens) : 0;
+    const w5 = cc ? n0(cc.ephemeral_5m_input_tokens) : 0;
+    // 5분/1시간 구분이 없거나 모자라면 남는 양은 5분으로 본다
+    return { i: n0(u.input_tokens), w1, w5: Math.max(w5, w - w1), r: n0(u.cache_read_input_tokens), o: n0(u.output_tokens) };
+  }
+  /** 청구 단위로 나눈다. 서버 도구 때문에 한 메시지 안에서 여러 번 읽었거나 advisor 가 있으면 iterations 를 쓴다 */
+  function readPasses(u, model) {
+    const top = readUsage(u), its = Array.isArray(u.iterations) ? u.iterations.filter(isObj) : [];
+    const main = its.filter((x) => x.type === 'message').map(readUsage);
+    const sum = (k) => main.reduce((s, x) => s + x[k], 0);
+    const same = main.length > 1 && ['i', 'w1', 'w5', 'r', 'o'].every((k) => sum(k) === top[k]);
+    const extra = its.filter((x) => x.type === 'advisor_message').map((x) => ({ ...readUsage(x), m: modelKey(x.model || model), x: 1 }));
+    return [...(same ? main : [top]), ...extra];
+  }
+
+  function parseLine(f, line) {
+    if (!line.trim()) return;
+    const st = f.stat; st.lines++;
+    let o;
+    try { o = JSON.parse(line); } catch (e) { st.broken++; return; }
+    const unknown = (name) => { st.unknown++; const k = short(String(name), 40); st.types[k] = (st.types[k] || 0) + 1; };
+    if (!isObj(o)) return unknown('객체가 아님');
+    if (!KNOWN(o.type)) return unknown(o.type === undefined ? 'type 없음' : o.type);
+    if (UNUSED.has(o.type)) { st.unused++; return; }
+    const t = Date.parse(o.timestamp);
+    if (!Number.isFinite(t)) { if (o.type === 'user' || o.type === 'assistant') unknown(o.type + ' (시각 없음)'); else st.unused++; return; }
+    if (!f.cwd && typeof o.cwd === 'string') { f.cwd = hash(o.cwd); f.proj = leaf(o.cwd) || null; }
+    // 하위 에이전트 줄이면 어느 에이전트인지
+    let sk = null;
+    if (o.isSidechain === true || f.agent) {
+      sk = o.agentId || f.agent;
+      if (!sk) { const root = f.tmp.roots.get(o.parentUuid) || copy(String(o.uuid)); f.tmp.roots.set(o.uuid, root); sk = 'root:' + root; }
+      sk = copy(String(sk));
+    }
+    const push = (e) => { if (sk) e.sk = sk; f.ev.push(e); return e; };
+
+    if (o.type === 'system') {
+      if (o.subtype === 'compact_boundary') push({ k: 'b', t });
+      else if (o.subtype === 'local_command' && typeof o.content === 'string' && /<command-name>/.test(o.content)) push({ k: 'c', t, n: commandName(o.content) });
+      else st.unused++;
+      return;
+    }
+    if (o.type === 'attachment') {
+      // 작업 도중에 끼워 넣은 프롬프트. 나머지 첨부는 시스템이 넣은 것
+      const a = isObj(o.attachment) ? o.attachment : {};
+      if (a.type === 'queued_command' && a.commandMode === 'prompt' && !o.isMeta && (!isObj(a.origin) || a.origin.kind === 'human')) userText(a.prompt); else st.unused++;
+      return;
+    }
+    const msg = o.message;
+    if (!isObj(msg)) return unknown(o.type + ' (message 없음)');
+
+    if (o.type === 'assistant') {
+      if (msg.model === '<synthetic>') { st.unused++; return; } // 오류 안내처럼 AI 를 부르지 않은 줄
+      if (!isObj(msg.usage)) return unknown('assistant (usage 없음)');
+      const id = copy(String(msg.id || o.requestId || o.uuid)), done = msg.stop_reason ? 1 : 0, u = msg.usage;
+      let e = f.tmp.calls.get(id);
+      if (!e) { e = push({ k: 'a', t, t1: t, id, done: -1, tools: [] }); f.tmp.calls.set(id, e); }
+      e.t1 = Math.max(e.t1, t);
+      if (done >= e.done) {
+        e.done = done; e.m = modelKey(msg.model); e.us = readPasses(u, msg.model); e.stop = msg.stop_reason === 'end_turn' ? 1 : 0;
+        e.ws = isObj(u.server_tool_use) ? n0(u.server_tool_use.web_search_requests) : 0;
+        e.fast = u.speed === 'fast' ? 1 : 0; e.geo = u.inference_geo === 'us' ? 1 : 0;
+      }
+      for (const b of Array.isArray(msg.content) ? msg.content : []) {
+        if (!isObj(b) || b.type !== 'tool_use' || !b.id || e.tools.some((x) => x.id === b.id)) continue;
+        const inp = isObj(b.input) ? b.input : {}, x = { id: copy(String(b.id)), n: short(String(b.name), 60), t };
+        const fp = inp.file_path || inp.notebook_path;
+        if (typeof fp === 'string') { x.fp = hash(fp); x.fn = leaf(fp); }
+        if (b.name === 'Write' && typeof inp.content === 'string') x.ct = estTokens(inp.content);
+        if ((b.name === 'Task' || b.name === 'Agent') && typeof inp.prompt === 'string') x.ph = hash(inp.prompt.trim());
+        e.tools.push(x);
+      }
+      return;
+    }
+
+    // user 줄: 도구 결과인가
+    const c = msg.content;
+    const results = Array.isArray(c) ? c.filter((b) => isObj(b) && b.type === 'tool_result') : [];
+    if (results.length) {
+      const extra = results.length === 1 && isObj(o.toolUseResult) ? o.toolUseResult : {};
+      for (const b of results) {
+        const texts = typeof b.content === 'string' ? [b.content] : Array.isArray(b.content) ? b.content.filter((x) => isObj(x) && typeof x.text === 'string').map((x) => x.text) : [];
+        const e = push({ k: 'r', t, id: copy(String(b.tool_use_id)), tok: texts.reduce((s, x) => s + estTokens(x), 0) });
+        if (b.is_error) e.bad = 1;
+        if (typeof extra.agentId === 'string') e.agent = copy(extra.agentId);
+        if (extra.type === 'create') e.made = 1;
+        if (Array.isArray(extra.structuredPatch) && extra.structuredPatch.length) {
+          let s = 0;
+          for (const h of extra.structuredPatch) for (const l of (isObj(h) && Array.isArray(h.lines) ? h.lines : [])) if (typeof l === 'string' && (l[0] === '+' || l[0] === '-')) s += estTokens(l.slice(1));
+          e.edit = s;
+        }
+      }
+      return;
+    }
+    if (o.isCompactSummary) { push({ k: 'b', t }); return; }
+    if (o.isMeta || o.isVisibleInTranscriptOnly) { push({ k: 's', t }); return; }
+    if (isObj(o.origin) && o.origin.kind && o.origin.kind !== 'human') {
+      const own = ['auto-continuation', 'coordinator', 'unclassified'].includes(o.origin.kind) || (o.origin.kind === 'task-notification' && !o.origin.subkind);
+      push(own ? { k: 's', t } : { k: 'c', t, n: EXTERNAL });
+      return;
+    }
+    userText(c);
+
+    function userText(content) {
+      const blocks = typeof content === 'string' ? [content] : Array.isArray(content) ? content.filter((b) => isObj(b) && b.type === 'text' && typeof b.text === 'string').map((b) => b.text) : [];
+      const image = Array.isArray(content) && content.some((b) => isObj(b) && (b.type === 'image' || b.type === 'document'));
+      const text = blocks.join('\n').replace(INJECTED, '').trim(), pid = typeof o.promptId === 'string' ? copy(o.promptId) : undefined;
+      if (sk) { push({ k: 'u', t, h: hash(text), pid }); return; }
+      if (/^<command-(?:name|message)>/.test(text)) push({ k: 'c', t, n: commandName(text), pid });
+      else if (/^<bash-input>/.test(text)) push({ k: 'c', t, n: '! 셸 명령', pid });
+      else if (/^This session is being continued from a previous conversation/.test(text)) push({ k: 'b', t });
+      else if ((!text && !image) || FROM_SYSTEM.test(text)) push({ k: 's', t });
+      else push({ k: 'p', t, id: copy(String(o.uuid)), h: hash(text), s: text ? short(text, 40) : '(이미지)', pid });
+    }
+  }
+  function commandName(text) {
+    const m = /<command-name>\s*([^<\s]+)/.exec(text);
+    return m ? '/' + short(m[1].replace(/^\/+/, ''), 40) : '슬래시 명령';
+  }
+
+  // ---------------------------------------------------------------- 파일 읽기: 4MB 씩 나눠 읽고 바로 버린다
+  const CHUNK = 4 * 1024 * 1024;
+  /** files: [{path, file(Blob)}]. 취소하면 null */
+  async function readFiles(files, onProgress, isCancelled) {
+    const total = files.reduce((s, x) => s + x.file.size, 0), out = [], sum = { files: 0, other: 0, failed: 0, lines: 0, broken: 0, unknown: 0, unused: 0, types: {}, bytes: 0 };
+    let read = 0;
+    for (const { path, file } of files) {
+      const f = newFile(path);
+      let rest = [], other = false;
+      const dec = new TextDecoder();
+      try {
+        for (let at = 0; at < file.size && !other; at += CHUNK) {
+          const buf = new Uint8Array(await file.slice(at, at + CHUNK).arrayBuffer());
+          if (isCancelled && isCancelled()) return null;
+          const cut = buf.lastIndexOf(10);
+          if (cut < 0) rest.push(buf);
+          else {
+            const lines = join([...rest, buf.subarray(0, cut)]).split('\n');
+            rest = cut + 1 < buf.length ? [buf.slice(cut + 1)] : [];
+            for (const l of lines) parseLine(f, l);
+            // 앞부분에 아는 줄이 하나도 없으면 다른 프로그램의 .jsonl 이다
+            other = !f.ev.length && !f.stat.unused && f.stat.unknown > 0 && at + CHUNK < file.size;
+          }
+          read += buf.length;
+          onProgress && onProgress(read / Math.max(1, total), read, total, out.length, files.length);
+        }
+        if (rest.length && !other) parseLine(f, join(rest)); // 줄바꿈 없이 끝난 마지막 줄
+      } catch (e) { sum.failed++; continue; }
+      if (!f.ev.length && !f.stat.unused && !f.stat.broken) other = true;
+      if (other) { sum.other++; continue; }
+      sum.files++; sum.bytes += file.size;
+      for (const k of ['lines', 'broken', 'unknown', 'unused']) sum[k] += f.stat[k];
+      for (const k in f.stat.types) sum.types[k] = (sum.types[k] || 0) + f.stat.types[k];
+      delete f.tmp; delete f.stat;
+      if (f.ev.length) out.push(f);
+      function join(parts) {
+        if (parts.length === 1) return dec.decode(parts[0]);
+        const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); let i = 0;
+        for (const p of parts) { all.set(p, i); i += p.length; }
+        return dec.decode(all);
+      }
+    }
+    return { files: out, sum };
+  }
+
+  // ---------------------------------------------------------------- 계산. 금액은 정수(100억분의 1달러)로 더해 합이 정확히 맞는다
+  const UNIT = 1e10;
+  function priceOf(prices, call, model, size) {
+    const p = prices[model];
+    if (!p) return null;
+    const row = p.over && size > p.over ? prices[model + '#over'] : p;
+    if (!row || (call.fast && !p.fast)) return null;
+    const k = 1e4 * (call.fast ? p.fast : 1) * (call.geo ? 1.1 : 1), q = {};
+    for (const f of ['i', 'w5', 'w1', 'r', 'o']) {
+      if (row[f] === null || row[f] === undefined || row[f] === '' || !Number.isFinite(+row[f]) || +row[f] < 0) return null;
+      q[f] = Math.round(+row[f] * k);
+    }
+    return q;
+  }
+  /** 프롬프트의 a~b 번째 토큰 값. 앞에서부터 캐시 읽기, 1시간 쓰기, 5분 쓰기, 일반 입력 순서다 */
+  function rangeCost(u, q, a, b) {
+    let at = 0, c = 0;
+    for (const k of ['r', 'w1', 'w5', 'i']) { const n = Math.min(b, at + u[k]) - Math.max(a, at); if (n > 0) c += n * q[k]; at += u[k]; }
+    return c;
+  }
+  const sizeOf = (u) => u.r + u.w1 + u.w5 + u.i;
+
+  function analyze(files, prices) {
+    // 같은 message.id 는 전체에서 하나. 완성된 줄, 그다음 늦은 줄, 그다음 출력이 많은 줄을 고른다
+    const best = new Map(), rank = (e) => [e.done, e.t1, e.us.reduce((s, u) => s + u.o, 0)];
+    for (const f of files) for (const e of f.ev) if (e.k === 'a') {
+      const b = best.get(e.id);
+      if (!b) { best.set(e.id, e); continue; }
+      const x = rank(e), y = rank(b), i = x.findIndex((v, j) => v !== y[j]);
+      if (i >= 0 && x[i] > y[i]) best.set(e.id, e);
+    }
+    const segs = [], byUuid = new Map(), byText = new Map(), byPid = new Map(), byAgent = new Map(), byTask = new Map();
+    const counted = new Set(), doneTools = new Set(), agents = new Map(), names = new Map();
+
+    const projName = (f) => {
+      const id = f.cwd || 0;
+      if (!names.has(id)) {
+        const base = f.proj || '이름 모름', n = [...names.values()].filter((v) => v.base === base).length;
+        names.set(id, { base, label: n ? base + ' (' + (n + 1) + ')' : base });
+      }
+      return names.get(id).label;
+    };
+    const newSeg = (kind, t, text, f) => {
+      const s = { id: segs.length, kind, t, end: t, text, proj: projName(f), sids: new Set([f.sid]), idle: 0, iv: [], calls: 0, subCalls: 0, re: 0, nw: 0, out: 0, sub: 0, tok: 0,
+        models: {}, unpriced: {}, est: false, finds: [], started: false };
+      segs.push(s); return s;
+    };
+    /** 호출 하나를 요청에 더한다. st: 이 대화 흐름의 상태 {base, last, ctx, pend, live} */
+    function addCall(seg, ev, st, sub) {
+      const e = best.get(ev.id), fresh = !counted.has(e.id);
+      const info = { P: null, left: 0 };
+      if (fresh) { counted.add(e.id); seg.calls++; if (sub) seg.subCalls++; }
+      let first = true, money = 0;
+      const book = (re, nw, out) => { seg.re += re; seg.nw += nw; seg.out += out; money += re + nw + out; };
+      for (const u of e.us) {
+        const size = sizeOf(u), m = u.x ? u.m : e.m, q = priceOf(prices, e, m, size), tok = size + u.o;
+        if (!tok) continue;
+        if (!u.x) st.base = Math.min(st.base, size); // 압축·되돌리기로 맥락이 줄면 기준도 줄인다
+        const base = u.x ? 0 : st.base;
+        if (fresh) {
+          seg.tok += tok;
+          if (q) {
+            const re = rangeCost(u, q, 0, base), all = rangeCost(u, q, 0, size);
+            book(re, all - re, u.o * q.o);
+            seg.models[m] = (seg.models[m] || 0) + all + u.o * q.o;
+          } else { seg.unpriced[m] = (seg.unpriced[m] || 0) + tok; seg.models[m] = seg.models[m] || 0; }
+        }
+        if (u.x) continue;
+        if (first) { info.P = q; info.left = u.o; }
+        if (st.onPass) st.onPass(u, q, size, fresh, first);
+        // 규칙 4: 큰 도구 결과가 차지한 자리의 값. 실제로 늘어난 입력을 넘지 않는다
+        if (first && st.pend.length) {
+          let room = Math.max(0, size - st.last), at = size;
+          for (const r of [...st.pend].reverse()) {
+            const n = Math.min(r.tok, room); room -= n;
+            if (fresh && n >= LIMITS.resultTokens) {
+              const x = { rule: 'big', tok: n, name: r.name, a: at - n + LIMITS.resultKeep, b: at, cost: 0, calls: 0, seg, ok: true };
+              st.live.push(x); seg.finds.push(x);
+            }
+            at -= n;
+          }
+          st.pend = [];
+        }
+        st.live = st.live.filter((x) => size >= x.b);
+        if (fresh) for (const x of st.live) { x.calls++; if (q) x.cost += rangeCost(u, q, x.a, x.b); else x.ok = false; }
+        st.last = size; st.ctx = size + u.o; first = false;
+      }
+      if (fresh && e.ws) { const c = Math.round(e.ws * LIMITS.webSearch * UNIT); book(0, c, 0); seg.web = (seg.web || 0) + e.ws; }
+      if (sub) seg.sub += money;
+      return info;
+    }
+    /** 도구 호출과 결과를 잇는다: 시간, 다시 쓰기(규칙 3), 큰 결과(규칙 4) */
+    function onResult(seg, r, st, timed) {
+      const x = st.tools.get(r.id);
+      if (!x) return;
+      const fresh = !doneTools.has(r.id) && x.seg === seg;
+      doneTools.add(r.id);
+      if (fresh && timed) seg.iv.push([x.t, Math.max(x.t, r.t)]);
+      if (r.bad) return;
+      if (r.tok >= LIMITS.resultTokens) st.pend.push({ tok: r.tok, name: x.n });
+      if (!x.fp || !/^(Read|Write|Edit|MultiEdit|NotebookEdit)$/.test(x.n)) return;
+      if (x.n === 'Write' && fresh && !r.made && st.files.has(x.fp) && x.ct >= LIMITS.writeTokens) {
+        const n = Math.min(x.ct, x.info.left), edit = r.edit === undefined ? Math.round(n * LIMITS.editRatio) : r.edit;
+        if (edit <= n * LIMITS.editMax) {
+          x.info.left -= n;
+          seg.finds.push({ rule: 'rewrite', file: x.fn, tok: n, edit, known: r.edit !== undefined, cost: x.info.P ? (n - edit) * x.info.P.o : 0, ok: !!x.info.P });
+        }
+      }
+      st.files.add(x.fp);
+    }
+    const newState = () => ({ base: 0, last: 0, ctx: 0, pend: [], live: [], tools: new Map(), files: new Set() });
+    const regTools = (e, st, seg, info) => { for (const x of e.tools) st.tools.set(x.id, { ...x, seg, info }); };
+
+    // ---- 본 대화
+    const order = files.map((f) => ({ f, t: f.ev.reduce((m, e) => Math.min(m, e.t), Infinity) })).sort((a, b) => a.t - b.t || a.f.ev.length - b.f.ev.length);
+    for (const { f } of order) {
+      const st = newState();
+      let seg = null, lastEnd = 0, squeezed = false, idleTurn = false, tidy = null; // tidy: "정리했다면" 을 가정한 시점 {size, debt}
+      let cur = null; // 새로 만든 요청의 규칙 1·2 계산
+      const finish = () => {
+        if (!cur) return;
+        const { seg: s, ctx, idle } = cur, pay = (g) => { const v = Math.max(0, g - tidy.debt); tidy.debt = Math.max(0, tidy.debt - g); return v; };
+        if (idle) { idle.debt = tidy.debt; idle.gross = idle.cost; idle.cost = pay(idle.cost); s.finds.push(idle); }
+        if (ctx) { ctx.debt = tidy.debt; ctx.gross = ctx.cost; ctx.cost = pay(ctx.cost); s.finds.push(ctx); }
+        cur = null;
+      };
+      st.onPass = (u, q, size, fresh, first) => {
+        if (fresh && seg && !seg.started) {
+          seg.started = true;
+          cur = { seg, ctx: null, idle: null };
+          if (seg.kind === 'p' && lastEnd) {
+            const base = st.base, again = Math.max(0, Math.min(base, u.r + u.w1 + u.w5) - u.r), gap = seg.t - lastEnd;
+            const cost = () => { // 정리 비용: 앞 대화를 캐시에서 한 번 읽고, 요약을 쓰고, 남은 맥락을 캐시에 새로 쓴다
+              if (!q) return 0;
+              return base * q.r + LIMITS.summaryTokens * q.o + Math.min(LIMITS.keepTokens, base) * (u.w1 ? q.w1 : q.w5);
+            };
+            if (gap > LIMITS.idleMs && !squeezed && again >= LIMITS.rewarmTokens) {
+              tidy = { size: base, debt: cost(), full: cost() };
+              cur.idle = { rule: 'idle', gap, tok: again, cost: q ? rangeCost(u, q, u.r, Math.min(base, u.r + u.w1 + u.w5)) : 0, ok: !!q };
+              cur.skip = [u.r, base];
+            }
+            if (base > LIMITS.ctxTokens) {
+              if (!tidy) tidy = { size: base, debt: cost(), full: cost() };
+              cur.ctx = { rule: 'ctx', tok: base, extra: Math.min(tidy.size, base) - LIMITS.keepTokens, cost: 0, calls: 0, ok: true };
+            }
+          }
+        }
+        if (tidy && size < tidy.size) tidyGone = true;
+        if (fresh && cur && cur.ctx) {
+          const a = LIMITS.keepTokens, b = Math.min(tidy.size, st.base);
+          if (b > a) {
+            cur.ctx.calls++;
+            if (!q) cur.ctx.ok = false;
+            else cur.ctx.cost += rangeCost(u, q, a, b) - (cur.skip ? rangeCost(u, q, Math.max(a, cur.skip[0]), Math.min(b, cur.skip[1])) : 0);
+          }
+          cur.skip = null;
+        }
+        squeezed = false;
+      };
+      let tidyGone = false;
+      const open = (next) => { finish(); if (tidyGone) { tidy = null; tidyGone = false; } seg = next; st.base = st.ctx; st.pend = []; st.live = []; idleTurn = false; };
+      for (const e of f.ev) {
+        if (e.sk) { let a = agents.get(e.sk); if (!a) agents.set(e.sk, a = { ev: [], f, sid: f.sid }); a.ev.push(e); continue; }
+        if (e.k === 'p' || e.k === 'c') {
+          const key = e.k + e.t + '|' + (e.h || e.n);
+          let s = (e.id && byUuid.get(e.id)) || byText.get(key);
+          if (s) s.sids.add(f.sid); else s = newSeg(e.k === 'p' ? 'p' : 'o', e.t, e.k === 'p' ? e.s : e.n, f);
+          if (e.id) byUuid.set(e.id, s);
+          byText.set(key, s);
+          if (e.pid && !byPid.has(e.pid)) byPid.set(e.pid, s);
+          open(s);
+        } else if (e.k === 'b') { squeezed = true; }
+        else if (e.k === 's') {
+          // 답을 마친 뒤 알림이 와서 다시 움직였으면 그 사이는 기다린 시간이다
+          if (seg && idleTurn && e.t > seg.end) { seg.idle += e.t - seg.end; seg.end = e.t; idleTurn = false; }
+        } else if (e.k === 'a') {
+          if (!seg) seg = newSeg('o', e.t, '앞 프롬프트를 찾지 못한 호출', f);
+          const info = addCall(seg, e, st, false);
+          regTools(e, st, seg, info);
+          for (const x of e.tools) if (x.ph) { if (!byTask.has(x.ph)) byTask.set(x.ph, []); byTask.get(x.ph).push({ t: x.t, seg }); }
+          seg.end = Math.max(seg.end, e.t1); lastEnd = Math.max(lastEnd, e.t1); idleTurn = !!e.stop;
+        } else if (e.k === 'r' && seg) {
+          onResult(seg, e, st, true);
+          if (e.agent && !byAgent.has(e.agent)) byAgent.set(e.agent, seg);
+          seg.end = Math.max(seg.end, e.t); lastEnd = Math.max(lastEnd, e.t); idleTurn = false;
+        }
+      }
+      finish();
+    }
+
+    // ---- 하위 에이전트: 부른 요청을 찾아 합친다
+    const parent = new Map();
+    for (const [sk, a] of agents) for (const e of a.ev) {
+      if (e.k === 'r' && e.agent && e.agent !== sk) parent.set(e.agent, sk);
+      if (e.k === 'a') for (const x of e.tools) if (x.ph) { if (!byTask.has(x.ph)) byTask.set(x.ph, []); byTask.get(x.ph).push({ t: x.t, sk }); }
+    }
+    const linked = new Map();
+    function link(sk, depth) {
+      if (linked.has(sk)) return linked.get(sk);
+      const a = agents.get(sk);
+      let seg = byAgent.get(sk) || null, est = false;
+      const up = (p) => { if (p && p !== sk && agents.has(p) && depth < 20) { const r = link(p, depth + 1); if (r.seg) { seg = r.seg; est = r.est; } } };
+      if (a && !seg) up(parent.get(sk));
+      if (a && !seg) {
+        const t0 = Math.min(...a.ev.slice(0, 50).map((e) => e.t)), u = a.ev.find((e) => e.k === 'u');
+        if (u) { // 부를 때 쓴 지시문이 첫 줄과 같으면 그 호출이다
+          const c = (byTask.get(u.h) || []).filter((x) => x.t <= t0 + 60000).sort((x, y) => y.t - x.t)[0];
+          if (c) { if (c.seg) seg = c.seg; else up(c.sk); }
+        }
+        if (!seg && u && u.pid) seg = byPid.get(u.pid) || null;
+        if (!seg) { // 못 찾으면 같은 세션, 없으면 같은 프로젝트에서 바로 앞 요청
+          const near = (ok) => segs.reduce((m, s) => (s.t <= t0 && ok(s) && (!m || s.t > m.t) ? s : m), null);
+          seg = near((s) => s.sids.has(a.sid)) || (a.f.cwd ? near((s) => s.proj === projName(a.f)) : null);
+          est = !!seg;
+        }
+      }
+      const r = { seg, est };
+      linked.set(sk, r); return r;
+    }
+    for (const [sk, a] of agents) {
+      const { seg: found, est } = link(sk, 0);
+      if (!a.ev.some((e) => e.k === 'a' && !counted.has(e.id))) continue;
+      const seg = found || newSeg('o', a.ev[0].t, '부른 요청을 못 찾은 하위 에이전트', a.f);
+      if (est) seg.est = true;
+      const st = newState();
+      for (const e of a.ev) {
+        if (e.k === 'a') regTools(e, st, seg, addCall(seg, e, st, true)); // 별도 맥락이라 앞 대화가 없다(base 0)
+        else if (e.k === 'r') onResult(seg, e, st, false);
+      }
+    }
+
+    // ---- 마무리
+    for (const s of segs) {
+      s.total = s.re + s.nw + s.out;
+      s.dur = Math.max(0, s.end - s.t - s.idle);
+      let end = -Infinity, tool = 0;
+      for (const [a, b] of s.iv.sort((x, y) => x[0] - y[0])) { if (b > end) { tool += b - Math.max(a, end); end = b; } }
+      s.tool = Math.min(tool, s.dur); s.ai = s.dur - s.tool;
+      s.noPrice = Object.values(s.unpriced).reduce((x, y) => x + y, 0);
+      s.finds = s.finds.map(({ seg, ...x }) => x);
+      let left = s.total;
+      for (const x of s.finds) { x.saved = Math.min(left, x.ok ? x.cost : 0); left -= x.saved; } // 안전장치: 절약액 합은 요청 비용을 넘지 않는다
+      s.saved = s.total - left;
+      delete s.iv; delete s.started; delete s.sids;
+    }
+    return { requests: segs.filter((s) => s.kind === 'p' && s.calls), outside: segs.filter((s) => s.kind === 'o' && s.calls),
+      silent: segs.filter((s) => s.kind === 'p' && !s.calls).length };
+  }
+  return { LIMITS, PRICES, CHECKED, UNIT, modelKey, readFiles, analyze, hash };
+})();
+</script>
+<script>
+(() => {
+  'use strict';
+  const { LIMITS, CHECKED, UNIT } = AiUsage;
+  const $ = (id) => document.getElementById(id);
+  // 기록에서 온 글자는 모두 여기(textContent)로만 화면에 들어간다
+  const el = (tag, cls, text, kids) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; for (const k of kids || []) if (k) e.append(k); return e; };
+  const store = { get(k) { try { return localStorage.getItem('aiu.' + k); } catch (e) { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem('aiu.' + k) : localStorage.setItem('aiu.' + k, v); } catch (e) { /* 저장을 막아 둔 브라우저 */ } } };
+
+  const state = { files: [], keys: new Set(), sum: null, prices: {}, all: { requests: [], outside: [], silent: 0 }, view: [], out: [], metric: 'cost', rule: null, sel: null, cur: null, hide: false, sample: false, hover: null, L: null };
+
+  // ---------------------------------------------------------------- 표기
+  const num = (v) => Math.round(v).toLocaleString('en-US');
+  const usd = (v) => { const d = v / UNIT; return '$' + (d === 0 ? '0' : d >= 100 ? d.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : d >= 1 ? d.toFixed(2) : d >= 0.01 ? d.toFixed(3) : d.toFixed(5).replace(/0+$/, '')); };
+  const tokK = (v) => (v >= 1e8 ? (v / 1e8).toFixed(1) + '억' : v >= 1e4 ? (v / 1e4).toFixed(v >= 1e6 ? 0 : 1).replace(/\.0$/, '') + '만' : num(v));
+  const dur = (ms) => { const s = ms / 1000; if (s < 60) return (s < 10 ? +s.toFixed(1) : Math.round(s)) + '초'; const m = Math.floor(s / 60); return m < 60 ? m + '분' + (Math.round(s % 60) ? ' ' + Math.floor(s % 60) + '초' : '') : Math.floor(m / 60) + '시간' + (m % 60 ? ' ' + (m % 60) + '분' : ''); };
+  const two = (n) => String(n).padStart(2, '0');
+  const when = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); };
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0) + '%';
+  const promptOf = (r) => (state.hide ? '(숨김)' : r.text);
+  const modelName = (m) => (state.prices[m] && state.prices[m].name ? state.prices[m].name.replace(/ \(.*/, '') : m);
+  const costText = (r) => (r.noPrice ? (r.total ? usd(r.total) + ' + 단가 없음' : '단가 없음') : usd(r.total));
+
+  // ---------------------------------------------------------------- 비효율 설명
+  const RULES = { ctx: '긴 대화를 안고 시작', idle: '쉬었다 와서 다시 읽기', rewrite: '파일을 통째로 다시 씀', big: '도구 결과가 너무 큼' };
+  function explain(f) {
+    const paid = f.gross !== undefined ? '앞 대화를 정리하는 비용(추정) ' + usd(f.debt) : '';
+    const net = f.gross !== undefined ? usd(f.gross) + ' − ' + paid + ' = ' + (f.gross > f.debt ? usd(f.gross - f.debt) : '$0 (정리 비용이 더 큼)') : '';
+    const tidy = ' 정리 비용 = 앞 대화 한 번 읽기 + 요약 ' + num(LIMITS.summaryTokens) + '토큰 쓰기 + 남은 ' + num(LIMITS.keepTokens) + '토큰 캐시 쓰기(가정). 이미 앞 요청에서 갚은 만큼은 뺍니다.';
+    if (f.rule === 'ctx') return { why: '요청을 시작할 때 앞 대화가 ' + num(f.tok) + '토큰이었습니다(기준 ' + num(LIMITS.ctxTokens) + '). 이 요청의 호출마다 다시 읽었습니다.',
+      act: '이 작업 전에 /compact로 정리할 수 있었는지 확인해 보세요. 앞 내용이 필요 없는 일이었다면 /clear가 더 쌉니다.',
+      calc: '정리했다면 안 읽었을 ' + num(Math.max(0, f.extra)) + '토큰 × 호출 ' + f.calls + '번 = ' + net + '.' + tidy };
+    if (f.rule === 'idle') return { why: dur(f.gap) + ' 쉬고 이어가면서 앞 대화 ' + num(f.tok) + '토큰을 캐시에 다시 썼습니다.',
+      act: '오래 자리를 비우기 전에 /compact를 해 두거나, 돌아와서 새 일이면 /clear로 시작할 수 있는지 확인해 보세요.',
+      calc: '다시 쓴 ' + num(f.tok) + '토큰의 캐시 쓰기 값 ' + net + '.' + tidy };
+    if (f.rule === 'rewrite') return { why: (state.hide ? '(숨긴 파일)' : f.file) + '을(를) 이미 다뤘는데 Write로 ' + num(f.tok) + '토큰(추정)을 통째로 다시 썼습니다.' + (f.known ? ' 실제로 바뀐 줄은 ' + num(f.edit) + '토큰(추정)입니다.' : ''),
+      act: '“바뀐 부분만 Edit로 고쳐줘”라고 적었을 때도 되는지 확인해 보세요.',
+      calc: '(전체 ' + num(f.tok) + ' − ' + (f.known ? '바뀐 양 ' : '고쳤다면 ' + LIMITS.editRatio * 100 + '%로 가정 ') + num(f.edit) + ')토큰 × 출력 단가 = ' + usd(f.cost) };
+    return { why: f.name + ' 결과 하나가 ' + num(f.tok) + '토큰(추정)이었습니다. 이 요청 안에서 ' + f.calls + '번 읽었습니다.',
+      act: '필요한 부분만 읽게(줄 범위 지정, grep, head) 할 수 있는지 확인해 보세요.',
+      calc: num(LIMITS.resultKeep) + '토큰만 남겼다고 가정: 나머지 ' + num(f.tok - LIMITS.resultKeep) + '토큰을 처음 넣은 값 + 이 요청에서 다시 읽은 값 = ' + usd(f.cost) + '. 다음 요청에서 또 읽은 값은 넣지 않았습니다.' };
+  }
+  function findBox(f) {
+    const x = explain(f);
+    return el('div', 'find', null, [
+      el('div', 'h', null, [el('span', null, null, [el('i', 'dia'), document.createTextNode(RULES[f.rule])]), el('span', null, f.ok ? '추정 ' + usd(f.saved) + ' 절약' : '단가 없음')]),
+      el('div', null, x.why), el('div', 'do', null, [el('b', null, '다음엔 이렇게: '), document.createTextNode(x.act)]), el('div', 'f', f.ok ? '계산: ' + x.calc : '단가를 넣으면 절약액을 계산합니다.')]);
+  }
+
+  // ---------------------------------------------------------------- 단가
+  function loadPrices() {
+    state.prices = JSON.parse(JSON.stringify(AiUsage.PRICES));
+    let mine = {}; try { mine = JSON.parse(store.get('prices')) || {}; } catch (e) { mine = {}; }
+    for (const m of Object.keys(mine)) state.prices[m] = { ...(state.prices[m] || { name: m, added: true }), ...mine[m] };
+  }
+  const FIELDS = [['i', '입력'], ['w5', '캐시 쓰기 5분'], ['w1', '캐시 쓰기 1시간'], ['r', '캐시 읽기'], ['o', '출력']];
+  function drawPrices() {
+    const box = $('price'); box.textContent = '';
+    const used = new Set();
+    for (const s of [...state.all.requests, ...state.all.outside]) { Object.keys(s.models).forEach((m) => used.add(m)); Object.keys(s.unpriced).forEach((m) => used.add(m)); }
+    const known = Object.keys(state.prices), missing = [...used].filter((m) => !AiUsage.PRICES[m]);
+    const row = (m) => {
+      const p = state.prices[m] || {}, base = AiUsage.PRICES[m];
+      const tr = el('tr', null, null, [el('td', null, null, [document.createTextNode(p.name || m), used.has(m.replace('#over', '')) ? el('span', 'tag', '사용함') : null, base ? null : el('span', 'tag warn', '확인 못 함')])]);
+      tr.lastChild.firstChild.after(' ');
+      for (const [k, label] of FIELDS) {
+        const inp = el('input'); inp.type = 'number'; inp.min = 0; inp.step = 'any'; inp.value = p[k] ?? ''; inp.placeholder = '없음'; inp.dataset.m = m; inp.dataset.k = k;
+        inp.setAttribute('aria-label', (p.name || m) + ' ' + label);
+        const mark = () => inp.classList.toggle('chg', !!base && inp.value !== '' && +inp.value !== base[k]);
+        mark();
+        inp.addEventListener('input', () => {
+          const q = state.prices[m] || (state.prices[m] = { name: m, added: true });
+          q[k] = inp.value === '' ? null : +inp.value; mark(); savePrices(); recalc();
+        });
+        tr.append(el('td', 'num', null, [inp]));
+      }
+      return tr;
+    };
+    const fresh = el('button', 'btn', '기본 단가로 되돌리기'); fresh.onclick = () => { store.set('prices', null); loadPrices(); recalc(); drawPrices(); };
+    const shut = el('button', 'btn', '닫기'); shut.onclick = () => { box.hidden = true; $('priceBtn').focus(); };
+    box.append(el('div', 'chart-head', null, [el('h2', null, '단가 표 ($ / 100만 토큰)'), el('span', 'spacer'), fresh, shut]),
+      el('p', 'small muted', '확인한 날짜 ' + CHECKED.date + ' · 출처 ' + CHECKED.url + ' · 바꾸면 바로 다시 계산하고 이 브라우저에만 저장합니다. 빈칸이 하나라도 있는 모델은 “단가 없음”입니다.'));
+    if (missing.length) box.append(el('p', 'note', '공식 문서에서 단가를 확인 못 한 모델: ' + missing.join(', ')));
+    const body = el('tbody', null, null, [...missing, ...known.filter((m) => !missing.includes(m))].sort((a, b) => used.has(b.replace('#over', '')) - used.has(a.replace('#over', ''))).map(row));
+    box.append(el('div', 'scroll', null, [el('table', null, null, [el('thead', null, null, [el('tr', null, null, [el('th', null, '모델'), ...FIELDS.map(([, t]) => el('th', 'num', t))])]), body])]),
+      el('ul', 'small muted', null, [
+        el('li', null, '긴 맥락 할증: Haiku 5.5만 프롬프트가 10만 토큰을 넘으면 비싼 줄을 씁니다. 4.6 이후 다른 모델은 100만 토큰까지 같은 단가입니다.'),
+        el('li', null, '빠른 모드(기록에 speed=fast)는 문서에 단가가 있는 모델만 2배, 미국 지역 처리(inference_geo=us)는 1.1배, 웹 검색은 1,000번에 $10로 계산합니다.'),
+        el('li', null, 'Amazon Bedrock과 Google Cloud(Google 관리형)는 단가를 따로 정합니다. 그쪽으로 쓰면 이 표를 바꿔 넣으세요.')]));
+  }
+  function savePrices() {
+    const out = {};
+    for (const [m, p] of Object.entries(state.prices)) { const b = AiUsage.PRICES[m] || {}; for (const [k] of FIELDS) if (p[k] !== b[k] && p[k] !== undefined) (out[m] = out[m] || {})[k] = p[k]; }
+    store.set('prices', Object.keys(out).length ? JSON.stringify(out) : null);
+  }
+
+  // ---------------------------------------------------------------- 필터와 합계
+  function recalc() {
+    const keep = state.cur && [state.cur.t, state.cur.proj, state.cur.text].join('|');
+    state.all = AiUsage.analyze(state.files, state.prices);
+    state.cur = keep ? state.all.requests.find((r) => [r.t, r.proj, r.text].join('|') === keep) || null : null;
+    refresh();
+  }
+  function range() {
+    const p = $('period').value, day = new Date(); day.setHours(0, 0, 0, 0);
+    if (p === 'all') return [-Infinity, Infinity];
+    if (p === 'today') return [day.getTime(), Infinity];
+    if (p === 'custom') { const a = $('d0').value, b = $('d1').value; return [a ? new Date(a + 'T00:00:00').getTime() : -Infinity, b ? new Date(b + 'T23:59:59.999').getTime() : Infinity]; }
+    day.setDate(day.getDate() - (+p - 1)); return [day.getTime(), Infinity];
+  }
+  function refresh() {
+    const [a, b] = range(), pj = $('proj').value, ok = (r) => r.t >= a && r.t <= b && (!pj || r.proj === pj);
+    state.view = state.all.requests.filter(ok); state.out = state.all.outside.filter(ok);
+    if (state.cur && !state.view.includes(state.cur)) state.cur = null;
+    drawTop(); draw(); drawList(); drawSide();
+  }
+  const add = (list, k) => list.reduce((s, r) => s + r[k], 0);
+  function byRule(list) {
+    const m = {};
+    for (const r of list) for (const f of r.finds) { const x = m[f.rule] || (m[f.rule] = { rule: f.rule, saved: 0, n: new Set(), noPrice: 0 }); x.saved += f.saved; x.n.add(r); if (!f.ok) x.noPrice++; }
+    return Object.values(m).sort((p, q) => q.saved - p.saved || q.n.size - p.n.size);
+  }
+  function drawTop() {
+    const k = $('kpis'), inP = add(state.view, 'total'), outP = add(state.out, 'total'), none = add(state.view, 'noPrice') + add(state.out, 'noPrice');
+    const kpi = (label, v, cls, id) => { const b = el('b', null, v); if (id) b.id = id; return el('div', 'kpi ' + (cls || ''), null, [el('span', null, label), b]); };
+    k.textContent = '';
+    k.append(kpi('전체 비용', usd(inP + outP), 'hero', 'kTotal'), kpi('프롬프트 ' + num(state.view.length) + '건', usd(inP), '', 'kIn'), kpi('프롬프트 외 사용', usd(outP), '', 'kOut'),
+      kpi('아낄 수 있던 돈(추정)', usd(add(state.view, 'saved')), '', 'kSaved'));
+    if (none) k.append(kpi('단가 없음', tokK(none) + ' 토큰', '', 'kNone'));
+    const names = {}; for (const s of state.out) names[s.text] = (names[s.text] || 0) + s.total;
+    const top = Object.entries(names).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([n, v]) => n + ' ' + usd(v));
+    $('kpiNote').textContent = '공식 단가로 계산한 값이라 실제 청구액과 다를 수 있습니다(할인, 구독, 기록에 안 남는 호출).' + (top.length ? ' 프롬프트 외 사용: ' + top.join(', ') + (Object.keys(names).length > 4 ? ' 외' : '') + '.' : '');
+    const box = $('tops'); box.textContent = '';
+    const rules = byRule(state.view).slice(0, 3);
+    if (state.rule && !rules.some((x) => x.rule === state.rule)) state.rule = null;
+    if (!rules.length) box.append(el('span', 'muted', '기준을 넘은 비효율이 없습니다.'));
+    for (const x of rules) {
+      const b = el('button', 'topb', null, [el('b', null, null, [el('i', 'dia'), document.createTextNode(RULES[x.rule])]), el('span', 'amt', usd(x.saved)), el('span', 'muted small', '요청 ' + num(x.n.size) + '건' + (x.noPrice ? ' · 단가 없음 포함' : ''))]);
+      b.dataset.rule = x.rule; b.setAttribute('aria-pressed', state.rule === x.rule);
+      b.onclick = () => { state.rule = state.rule === x.rule ? null : x.rule; state.sel = null; state.cur = null; drawTop(); draw(); drawList(); drawSide(); };
+      box.append(b);
+    }
+    $('lgNone').hidden = !state.view.some((r) => r.noPrice);
+  }
+
+  // ---------------------------------------------------------------- 분포도
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const valOf = (r) => (state.metric === 'cost' ? r.total / UNIT : state.metric === 'dur' ? r.dur / 1000 : r.tok);
+  const lane = (r) => state.metric === 'cost' && r.noPrice > 0; // 단가를 모르면 0원 자리에 두지 않고 아래 칸에 따로 둔다
+  const axis = (v) => (state.metric === 'cost' ? '$' + +v.toPrecision(3) : state.metric === 'dur' ? dur(v * 1000) : tokK(v));
+  function niceMax(v, sec) {
+    if (!(v > 0)) return 1;
+    if (sec) return [5, 10, 30, 60, 150, 300, 600, 1500, 3000, 6000, 9000, 18000, 36000].find((x) => x >= v * 1.05) || Math.ceil(v / 18000) * 18000;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const s of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (s * p >= v * 1.05) return s * p;
+    return 15 * p;
+  }
+  const inSel = (r) => { const s = state.sel; return !s || (r.t >= s.t0 && r.t <= s.t1 && (lane(r) ? s.lane : (s.vis && (valOf(r) >= s.v0 && (valOf(r) <= s.v1 || (s.top && valOf(r) > s.max)))))); };
+  const bright = (r) => (!state.rule || r.finds.some((f) => f.rule === state.rule)) && inSel(r);
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const pts = state.view, laneOn = pts.some(lane), pad = { l: 62, r: 16, t: 12, b: laneOn ? 52 : 28 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    let lo = Infinity, hi = -Infinity; const vals = [];
+    for (const r of pts) { if (r.t < lo) lo = r.t; if (r.t > hi) hi = r.t; if (!lane(r)) vals.push(valOf(r)); }
+    if (!pts.length) { hi = Date.now(); lo = hi - 3600e3; }
+    const gap = Math.max((hi - lo) * 0.02, (600e3 - (hi - lo)) / 2, 30e3); lo -= gap; hi += gap;
+    vals.sort((x, y) => x - y);
+    const top = $('ymax').value === 'p95' && vals.length ? vals[Math.floor((vals.length - 1) * 0.95)] : vals[vals.length - 1] || 0, max = niceMax(top, state.metric === 'dur');
+    const X = (t) => pad.l + ((t - lo) / (hi - lo)) * pw, Y = (v) => pad.t + ph - (Math.min(v, max) / max) * ph, laneY = pad.t + ph + 34;
+    const PY = (r) => (lane(r) ? laneY : valOf(r) > max ? pad.t + 5 : Y(valOf(r)));
+    state.L = { X, Y, PY, pad, pw, ph, max, laneY, T: (x) => lo + ((x - pad.l) / pw) * (hi - lo), V: (y) => ((pad.t + ph - y) / ph) * max };
+    const C = { muted: css('--muted'), grid: css('--grid'), axis: css('--axis'), ok: css('--ok'), bad: css('--bad'), none: css('--none'), card: css('--card'), text: css('--text'), acc: css('--acc') };
+    ctx.font = '11px -apple-system, "Segoe UI", "Malgun Gothic", sans-serif'; ctx.lineWidth = 1; ctx.fillStyle = C.muted; ctx.strokeStyle = C.grid;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (let i = 0; i <= 5; i++) { const v = (max / 5) * i, y = Math.round(Y(v)) + 0.5; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke(); ctx.fillText(axis(v), pad.l - 8, y); }
+    if (laneOn) ctx.fillText('단가 없음', pad.l - 8, laneY);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    const M = 60e3, H = 36e5, D = 864e5, steps = [M, 2 * M, 5 * M, 10 * M, 30 * M, H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 5 * D, 7 * D, 14 * D, 30 * D, 90 * D, 365 * D];
+    const step = steps.find((s) => (hi - lo) / s <= Math.max(3, pw / 95)) || steps[steps.length - 1], tz = new Date(lo).getTimezoneOffset() * M;
+    for (let t = Math.ceil((lo - tz) / step) * step + tz; t <= hi; t += step) {
+      const x = Math.round(X(t)) + 0.5, d = new Date(t), md = (d.getMonth() + 1) + '/' + d.getDate(), hm = two(d.getHours()) + ':' + two(d.getMinutes());
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      if (x > pad.l + 14 && x < w - 22) ctx.fillText(step >= D ? md : hi - lo > D ? md + ' ' + hm : hm, x, pad.t + ph + 7);
+    }
+    ctx.strokeStyle = C.axis; ctx.beginPath(); ctx.moveTo(pad.l + 0.5, pad.t); ctx.lineTo(pad.l + 0.5, pad.t + ph + 0.5); ctx.lineTo(pad.l + pw, pad.t + ph + 0.5); ctx.stroke();
+    // 흐린 점 먼저, 정상, 비효율 순서로 그려 중요한 것이 위에 온다
+    const mark = (r, bad) => {
+      const x = X(r.t), y = PY(r); ctx.beginPath();
+      if (!lane(r) && valOf(r) > max) { ctx.moveTo(x, y - 5); ctx.lineTo(x - 5, y + 4); ctx.lineTo(x + 5, y + 4); ctx.closePath(); }
+      else if (lane(r)) { ctx.rect(x - 4, y - 4, 8, 8); ctx.strokeStyle = bad ? C.bad : C.none; ctx.lineWidth = 2; ctx.stroke(); return; }
+      else if (bad) { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); }
+      else ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = bad ? C.bad : C.ok; ctx.fill(); ctx.strokeStyle = C.card; ctx.lineWidth = 1; ctx.stroke();
+    };
+    for (const pass of [0, 1, 2]) for (const r of pts) { const b = bright(r), bad = r.finds.length > 0; if ((b ? (bad ? 2 : 1) : 0) !== pass) continue; ctx.globalAlpha = b ? 0.85 : 0.14; mark(r, bad); }
+    ctx.globalAlpha = 1;
+    const s = state.sel;
+    if (s) { ctx.strokeStyle = C.acc; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.strokeRect(X(s.t0), s.y0, X(s.t1) - X(s.t0), s.y1 - s.y0); ctx.setLineDash([]); }
+    if (state.cur) { ctx.strokeStyle = C.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(state.cur.t), PY(state.cur), 9, 0, Math.PI * 2); ctx.stroke(); }
+    $('empty').hidden = pts.length > 0;
+  }
+  function nearest(mx, my) {
+    let best = null, bd = 196; const L = state.L; if (!L) return null;
+    for (const r of state.view) { if (!bright(r) && (state.rule || state.sel)) continue; const dx = L.X(r.t) - mx, dy = L.PY(r) - my, d = dx * dx + dy * dy; if (d < bd || (d === bd && r.finds.length)) { bd = d; best = r; } }
+    return best;
+  }
+  const pos = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top, r]; };
+  let drag = null;
+  cv.addEventListener('pointerdown', (ev) => { if (ev.button) return; const [x, y] = pos(ev); drag = { x0: x, y0: y, x1: x, y1: y }; cv.setPointerCapture(ev.pointerId); hover(null); });
+  cv.addEventListener('pointermove', (ev) => {
+    const [x, y, box] = pos(ev);
+    if (!drag) return hover(nearest(x, y), x, y, box);
+    drag.x1 = Math.max(0, Math.min(x, cv.clientWidth)); drag.y1 = Math.max(0, Math.min(y, cv.clientHeight));
+    if (Math.abs(drag.x1 - drag.x0) + Math.abs(drag.y1 - drag.y0) > 6) drag.on = true;
+    if (drag.on) { const b = $('selBox'); b.hidden = false; b.style.left = Math.min(drag.x0, drag.x1) + 'px'; b.style.top = Math.min(drag.y0, drag.y1) + 'px'; b.style.width = Math.abs(drag.x1 - drag.x0) + 'px'; b.style.height = Math.abs(drag.y1 - drag.y0) + 'px'; }
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; $('selBox').hidden = true; });
+  cv.addEventListener('pointerup', () => {
+    const d = drag, L = state.L; drag = null; $('selBox').hidden = true;
+    if (!d || !L) return;
+    if (!d.on) { const r = nearest(d.x0, d.y0); if (r) openReq(r); return; }
+    const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1), bottom = L.pad.t + L.ph;
+    state.sel = { t0: L.T(Math.max(x0, L.pad.l)), t1: L.T(Math.min(x1, L.pad.l + L.pw)), y0, y1, v0: y1 >= bottom ? 0 : L.V(y1), v1: L.V(y0), vis: y0 <= bottom, top: y0 <= L.pad.t + 8, max: L.max, lane: y1 >= L.laneY - 4 && y0 <= L.laneY + 4 };
+    state.cur = null; draw(); drawList(); drawSide();
+  });
+  cv.addEventListener('pointerleave', () => { if (!drag) hover(null); });
+  function hover(r, x, y, box) {
+    const tip = $('tip'), ring = $('ring'), L = state.L; cv.style.cursor = r ? 'pointer' : 'crosshair';
+    tip.hidden = ring.hidden = !r; if (!r) return;
+    ring.style.left = L.X(r.t) + 'px'; ring.style.top = L.PY(r) + 'px';
+    tip.textContent = '';
+    tip.append(el('div', null, promptOf(r)), el('div', null, costText(r) + ' · ' + dur(r.dur) + ' · ' + tokK(r.tok) + ' 토큰 · ' + when(r.t)));
+    if (r.finds.length) tip.append(el('div', null, '◆ ' + [...new Set(r.finds.map((f) => RULES[f.rule]))].join(', ')));
+    const tx = Math.max(0, Math.min(x + 14, box.width - tip.offsetWidth - 4)); tip.style.left = tx + 'px'; tip.style.top = (y + 16 + tip.offsetHeight > box.height ? y - tip.offsetHeight - 10 : y + 16) + 'px';
+  }
+
+  // ---------------------------------------------------------------- 목록
+  const shown = () => state.view.filter(bright);
+  const MAX_ROWS = 300;
+  function drawList() {
+    const rows = shown(), by = $('sort').value;
+    rows.sort(by === 'time' ? (a, b) => b.t - a.t : by === 'saved' ? (a, b) => b.saved - a.saved || b.total - a.total : (a, b) => b.total - a.total || b.noPrice - a.noPrice);
+    $('listT').textContent = (state.sel ? '고른 요청 ' : state.rule ? RULES[state.rule] + ' ' : '요청 ') + num(rows.length) + '건' + (rows.length > MAX_ROWS ? ' (위에서 ' + MAX_ROWS + '건만 표시)' : '');
+    $('clearSel').hidden = !state.sel && !state.rule;
+    const body = document.createDocumentFragment();
+    for (const r of rows.slice(0, MAX_ROWS)) {
+      const tags = el('td'); for (const k of new Set(r.finds.map((f) => f.rule))) tags.append(el('span', 'tag warn', RULES[k])); if (r.est) tags.append(el('span', 'tag', '추정 연결'));
+      const tr = el('tr', r === state.cur ? 'on' : '', null, [el('td', null, when(r.t)), el('td', 'p', promptOf(r)), el('td', null, r.proj), el('td', 'num', costText(r)), el('td', 'num', dur(r.dur)), el('td', 'num', num(r.calls)), tags]);
+      tr.tabIndex = 0; tr.onclick = () => openReq(r); tr.onkeydown = (e) => { if (e.key === 'Enter') openReq(r); };
+      body.append(tr);
+    }
+    $('list').tBodies[0].replaceChildren(body);
+  }
+
+  // ---------------------------------------------------------------- 오른쪽: 상세, 고른 요청들, 안내
+  function openReq(r) { state.cur = r; draw(); for (const tr of $('list').tBodies[0].rows) tr.classList.remove('on'); drawList(); drawSide(); $('side').scrollTop = 0; if (window.innerWidth <= 1080) $('side').scrollIntoView({ block: 'start' }); }
+  function split(parts, total, fmt) {
+    const bar = el('div', 'stack'), rows = el('div', 'rows');
+    for (const [name, v, color] of parts) {
+      if (v > 0) { const i = el('i'); i.style.background = 'var(' + color + ')'; i.style.flex = v + ' 1 0'; i.title = name; bar.append(i); }
+      const k = el('i'); k.style.background = 'var(' + color + ')'; rows.append(k, el('span', null, name), el('span', 'num', fmt(v)), el('span', 'num muted', pct(v, total)));
+    }
+    return el('div', null, null, [bar, rows]);
+  }
+  const COST = [['re', '앞 대화 다시 읽기', '--re'], ['nw', '새로 읽은 내용', '--nw'], ['out', '답변과 코드 작성', '--out']];
+  const costSplit = (o, total) => split(COST.map(([k, n, c]) => [n, o[k], c]), total, usd);
+  const nums = (list) => el('div', 'nums', null, list.map(([k, v]) => el('div', null, null, [el('span', null, k), el('b', null, v)])));
+  function whyText(o, total) {
+    if (!total) return '';
+    const [k, n] = COST.slice().sort((a, b) => o[b[0]] - o[a[0]])[0];
+    return '돈이 가장 많이 든 곳은 “' + n + '”(' + pct(o[k], total) + ')입니다. ' + { re: '이어온 대화가 길수록, 도구를 여러 번 쓸수록 커집니다.', nw: '파일, 도구 결과, 하위 에이전트가 읽은 양이 많을수록 커집니다.', out: 'AI가 생각하고 쓴 글과 코드의 양입니다.' }[k];
+  }
+  function drawSide() {
+    const s = $('side'); s.textContent = '';
+    const shut = (fn) => { const b = el('button', 'btn', '✕'); b.setAttribute('aria-label', '닫기'); b.onclick = fn; return b; };
+    const r = state.cur;
+    if (r) {
+      s.append(el('div', 'chart-head', null, [el('span', 'muted small', when(r.t) + ' · ' + r.proj), el('span', 'spacer'), shut(() => { state.cur = null; draw(); drawList(); drawSide(); })]), el('div', 'title', promptOf(r)),
+        nums([['비용', costText(r)], ['걸린 시간', dur(r.dur)], ['AI 호출', num(r.calls) + '번']]));
+      const models = Object.entries(r.models).sort((a, b) => b[1] - a[1]).map(([m, v]) => modelName(m) + (r.unpriced[m] ? ' (단가 없음, ' + num(r.unpriced[m]) + '토큰)' : ' ' + usd(v)));
+      s.append(el('div', 'small muted', '모델: ' + models.join(', ')), el('div', 'small muted', '토큰: ' + num(r.tok)));
+      if (r.subCalls) s.append(el('div', 'small muted', '하위 에이전트: ' + num(r.subCalls) + '번 ' + usd(r.sub) + ' 포함' + (r.est ? ' · 부른 요청을 못 찾아 시간으로 이은 것이 있습니다(추정)' : '')));
+      if (r.web) s.append(el('div', 'small muted', '웹 검색 ' + r.web + '번 포함'));
+      if (r.noPrice) s.append(el('div', 'note small', '단가 없는 토큰 ' + num(r.noPrice) + '개는 비용에 넣지 않았습니다. 단가 표에 넣으면 계산합니다.'));
+      s.append(el('h3', null, '비용 나누기'), costSplit(r, r.total), el('div', 'small', whyText(r, r.total)));
+      s.append(el('h3', null, '비효율과 다음에 할 일'));
+      if (r.finds.length) {
+        for (const f of r.finds.slice().sort((a, b) => b.saved - a.saved).slice(0, 12)) s.append(findBox(f));
+        if (r.finds.length > 12) s.append(el('div', 'muted small', '외 ' + (r.finds.length - 12) + '개'));
+        s.append(el('div', null, '합계: 이 요청 ' + usd(r.total) + ' 중 추정 ' + usd(r.saved) + '을 아낄 수 있었습니다. 겹치는 절약은 한 번만 셌습니다.'));
+      } else s.append(el('div', 'muted', '기준을 넘은 비효율이 없습니다. 바꿀 점을 찾지 못했습니다.'));
+      s.append(el('h3', null, '시간 나누기'), split([['AI 응답', r.ai, '--t-ai'], ['도구 실행', r.tool, '--t-tool']], r.dur, dur), el('div', 'small muted', '도구 시간에는 내가 승인하기까지 기다린 시간이 섞일 수 있습니다.'));
+      return;
+    }
+    if (state.sel || state.rule) {
+      const list = shown(), total = add(list, 'total'), o = { re: add(list, 're'), nw: add(list, 'nw'), out: add(list, 'out') }, none = add(list, 'noPrice');
+      s.append(el('div', 'chart-head', null, [el('b', null, (state.rule ? RULES[state.rule] : '고른 요청') + ' ' + num(list.length) + '건'), el('span', 'spacer'), shut(clearSel)]));
+      if (!list.length) { s.append(el('div', 'muted', '고른 구간에 요청이 없습니다.')); return; }
+      s.append(nums([['비용 합계', usd(total)], ['걸린 시간 합계', dur(add(list, 'dur'))], ['추정 절약', usd(add(list, 'saved'))]]), el('div', 'small muted', 'AI 호출 ' + num(add(list, 'calls')) + '번 · 토큰 ' + num(add(list, 'tok')) + ' · 1건 평균 ' + usd(total / list.length)));
+      if (none) s.append(el('div', 'note small', '단가 없는 토큰 ' + num(none) + '개는 비용에서 빠졌습니다.'));
+      s.append(el('h3', null, '비용 나누기'), costSplit(o, total), el('div', 'small', whyText(o, total)), el('h3', null, '공통 원인'));
+      const rules = byRule(list);
+      if (!rules.length) s.append(el('div', 'muted', '여러 요청에 공통된 비효율이 없습니다.'));
+      for (const x of rules) {
+        const big = list.flatMap((q) => q.finds).filter((f) => f.rule === x.rule).sort((a, b) => b.saved - a.saved)[0];
+        s.append(el('div', 'find', null, [el('div', 'h', null, [el('span', null, null, [el('i', 'dia'), document.createTextNode(RULES[x.rule])]), el('span', null, '추정 ' + usd(x.saved))]),
+          el('div', null, num(list.length) + '건 중 ' + num(x.n.size) + '건(' + pct(x.n.size, list.length) + ')에서 나왔습니다.'), el('div', 'do', null, [el('b', null, '다음엔 이렇게: '), document.createTextNode(explain(big).act)])]));
+      }
+      return;
+    }
+    s.append(el('h2', null, '점을 눌러 보세요'), el('p', 'muted', '점 하나가 내가 보낸 프롬프트 1건입니다. 누르면 왜 돈이 들었는지, 다음엔 뭘 바꿀지 보입니다. 드래그하면 여러 요청의 합계와 공통 원인을 봅니다.'));
+    const total = add(state.view, 'total');
+    if (total) { const o = { re: add(state.view, 're'), nw: add(state.view, 'nw'), out: add(state.view, 'out') }; s.append(el('h3', null, '지금 보이는 요청 전체의 비용 나누기'), costSplit(o, total), el('div', 'small', whyText(o, total))); }
+    s.append(el('h3', null, '나누는 기준'), el('ul', 'small muted', null, [
+      el('li', null, '앞 대화 다시 읽기: 직전 요청이 끝났을 때의 대화 크기까지. 쉬었다 와서 캐시를 다시 쓴 값도 넣습니다.'), el('li', null, '새로 읽은 내용: 그보다 늘어난 입력. 세션 첫 요청의 입력과 하위 에이전트의 입력은 모두 여기입니다.'), el('li', null, '답변과 코드 작성: 출력 토큰(생각한 양 포함).')]));
+  }
+  function clearSel() { state.sel = null; state.rule = null; state.cur = null; drawTop(); draw(); drawList(); drawSide(); }
+
+  // ---------------------------------------------------------------- 폴더 고르기, 끌어다 놓기
+  /** 끌어다 놓은 폴더를 돈다. file:// 에서는 옛 방식(webkitGetAsEntry)의 file()이 막힐 수 있어 새 방식을 먼저 쓴다 */
+  async function fromDrop(dt) {
+    const items = [...dt.items].filter((i) => i.kind === 'file'), plain = [...dt.files];
+    const jobs = items.map((i) => ({ h: i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(() => null) : null, e: i.webkitGetAsEntry ? i.webkitGetAsEntry() : null }));
+    const out = [], all = { n: 0, bad: 0 };
+    const take = async (path, get) => { all.n++; if (/\.jsonl$/i.test(path)) try { out.push({ path, file: await get() }); } catch (e) { all.bad++; } };
+    const walkH = async (h, path) => { if (h.kind === 'file') return take(path, () => h.getFile()); try { for await (const c of h.values()) await walkH(c, path + '/' + c.name); } catch (e) { all.bad++; } };
+    const walkE = async (e, path) => {
+      if (e.isFile) return take(path, () => new Promise((a, b) => e.file(a, b)));
+      const rd = e.createReader();
+      try { for (;;) { const part = await new Promise((a, b) => rd.readEntries(a, b)); if (!part.length) break; for (const c of part) await walkE(c, path + '/' + c.name); } } catch (x) { all.bad++; }
+    };
+    for (let i = 0; i < jobs.length; i++) { const h = await jobs[i].h, e = jobs[i].e; if (h) await walkH(h, h.name); else if (e) await walkE(e, e.name); else if (plain[i]) await take(plain[i].name, async () => plain[i]); }
+    return { list: out, seen: all.n, bad: all.bad };
+  }
+  let stop = null;
+  async function load({ list, seen, bad }, sample) {
+    if (stop) return;
+    $('fail').hidden = true;
+    const cand = list.filter((x) => !/(^|[\\/])history\.jsonl$/i.test(x.path)); // .claude 맨 위의 입력 이력은 사용량이 없다
+    const keyOf = (x) => x.path.split(/[\\/]/).pop() + '|' + x.file.size + '|' + x.file.lastModified, fresh = [], keys = new Set(state.sample ? [] : state.keys);
+    for (const x of cand) { const k = keyOf(x); if (!keys.has(k)) { keys.add(k); fresh.push(x); } }
+    if (!cand.length) return fail(seen ? '고른 폴더의 파일 ' + num(seen) + '개 중에 기록(.jsonl)이 없습니다.' : '폴더가 비어 있거나 브라우저가 읽지 못했습니다.', bad);
+    if (!fresh.length) return fail('이미 읽은 기록입니다. 새로 더할 파일이 없습니다.', bad, true);
+    $('busy').hidden = false; $('start').hidden = true; $('busyT').textContent = sample ? '예시 데이터를 만드는 중' : '기록을 읽는 중 (파일 ' + num(fresh.length) + '개)';
+    const prog = (p, done, total, n, all) => { $('busyP').value = p; $('busyS').textContent = Math.floor(p * 100) + '% · ' + (done / 1048576).toFixed(0) + ' / ' + (total / 1048576).toFixed(0) + 'MB · 파일 ' + num(n) + '/' + num(all); };
+    prog(0, 0, fresh.reduce((s, x) => s + x.file.size, 0), 0, fresh.length);
+    let got; try { got = await runRead(fresh, prog); } catch (e) { got = { error: e }; }
+    stop = null; $('busy').hidden = true;
+    if (!got || got.error) { if (!state.files.length) $('start').hidden = false; const f = $('fail'); f.textContent = got ? '읽다가 멈췄습니다: ' + String(got.error && got.error.message || got.error).slice(0, 200) : '취소했습니다. 이번에 읽던 기록은 넣지 않았습니다.'; f.hidden = false; return; }
+    if (!got.files.length) return fail(got.sum.other ? '.jsonl 파일 ' + num(got.sum.other) + '개는 Claude Code 기록이 아닙니다.' : '기록 파일은 있지만 AI를 쓴 줄이 없습니다.', bad + got.sum.failed);
+    if (state.sample || sample) { state.files = []; state.sum = null; }
+    state.sample = !!sample; state.keys = sample ? new Set() : keys;
+    state.files = state.files.concat(got.files);
+    if (!state.sum) state.sum = got.sum; else for (const [k, v] of Object.entries(got.sum)) { if (k === 'types') for (const t in v) state.sum.types[t] = (state.sum.types[t] || 0) + v[t]; else state.sum[k] += v; }
+    state.sum.failed += bad;
+    show();
+  }
+  function fail(text, bad, soft) {
+    const f = $('fail'); f.textContent = ''; f.hidden = false; $('start').hidden = state.files.length > 0;
+    f.append(el('b', null, text)); if (bad) f.append(el('div', null, '읽지 못한 파일이나 폴더가 ' + num(bad) + '개 있습니다. 권한을 확인해 보세요.'));
+    if (!soft) f.append(el('ul', null, null, [el('li', null, '기본 위치는 Windows C:\\Users\\사용자\\.claude\\projects, Mac·Linux ~/.claude/projects 입니다.'), el('li', null, '환경 변수 CLAUDE_CONFIG_DIR 를 썼다면 그 폴더 안의 projects 를 고르세요. 터미널에서 echo %CLAUDE_CONFIG_DIR% (Mac: echo $CLAUDE_CONFIG_DIR) 로 확인합니다.'), el('li', null, 'WSL, 원격 서버, 다른 PC에서 썼다면 기록도 그쪽에 있습니다.'), el('li', null, '기본 30일이 지난 기록은 자동으로 지워집니다. 기록을 남기지 않는 설정(CLAUDE_CODE_SKIP_PROMPT_HISTORY)일 수도 있습니다.')]));
+    const b = el('button', 'btn', '다른 폴더 고르기'); b.onclick = () => $('pick').click(); f.append(b);
+  }
+  function runRead(files, prog) {
+    // 워커에서 읽어 화면이 멈추지 않는다. 워커를 못 만들면 같은 코드를 여기서 조금씩 돌린다
+    let w = null, url = null;
+    try { url = URL.createObjectURL(new Blob([$('engine').textContent, '\n(', workerMain.toString(), ')();'], { type: 'text/javascript' })); w = new Worker(url); } catch (e) { w = null; }
+    if (!w) { let off = false; stop = () => { off = true; }; return AiUsage.readFiles(files, prog, () => off); }
+    return new Promise((ok, no) => {
+      const end = (fn, v) => { w.terminate(); URL.revokeObjectURL(url); fn(v); };
+      stop = () => end(ok, null);
+      w.onmessage = (e) => { if (e.data.p) prog(...e.data.p); else if (e.data.error) end(no, new Error(e.data.error)); else end(ok, e.data.done); };
+      w.onerror = (e) => { e.preventDefault(); end(no, new Error(e.message || '워커 오류')); };
+      w.postMessage(files);
+    });
+  }
+  function workerMain() {
+    let last = 0;
+    self.onmessage = (e) => AiUsage.readFiles(e.data, (...p) => { const n = Date.now(); if (n - last > 80 || p[0] >= 1) { last = n; self.postMessage({ p }); } }).then((done) => self.postMessage({ done }), (x) => self.postMessage({ error: String(x && x.message || x) }));
+  }
+  function show() {
+    $('app').hidden = $('filters').hidden = $('tools').hidden = false; $('start').hidden = true; $('sampleNote').hidden = !state.sample;
+    state.sel = state.rule = state.cur = null;
+    state.all = AiUsage.analyze(state.files, state.prices);
+    const sel = $('proj'), old = sel.value, names = [...new Set([...state.all.requests, ...state.all.outside].map((r) => r.proj))].sort();
+    sel.replaceChildren(new Option('전체', ''), ...names.map((n) => new Option(n, n))); sel.value = names.includes(old) ? old : '';
+    const x = state.sum, types = Object.entries(x.types).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => k + ' ' + num(v)).join(', '), foot = $('foot');
+    foot.replaceChildren(
+      el('div', null, '읽은 파일 ' + num(x.files) + '개, ' + num(x.lines) + '줄 · 건너뜀: 깨진 줄 ' + num(x.broken) + ', 모르는 줄 ' + num(x.unknown) + (types ? ' (' + types + ')' : '') + ', 계산에 안 쓰는 줄 ' + num(x.unused) + (x.other ? ' · 기록이 아닌 .jsonl ' + num(x.other) + '개' : '') + (x.failed ? ' · 읽지 못함 ' + num(x.failed) + '개' : '') + (state.all.silent ? ' · AI 호출이 없는 프롬프트 ' + num(state.all.silent) + '건' : '') + ' (필터와 상관없는 전체 숫자)'),
+      el('div', null, '대화 압축 요약을 만드는 호출처럼 기록에 안 남는 사용량은 여기에 없습니다. 실제 금액은 Claude Console의 사용량 화면이나 회사 청구서로 확인하세요.'));
+    drawPrices(); refresh();
+  }
+
+  // ---------------------------------------------------------------- 예시 데이터: 실제와 같은 형식의 가짜 기록을 만들어 같은 길로 읽는다
+  function sampleFiles() {
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, int = (a, b) => Math.floor(a + rnd() * (b - a + 1));
+    const asks = ['주문 목록 조회가 느린 이유를 찾아줘', '로그인 화면 버튼 정렬 맞춰줘', 'mapper XML에 페이징 추가해줘', '테스트가 깨지는데 고쳐줘', '배치 실패 로그 분석해줘', '회원 검색 조건에 지점 추가', '이 함수 이름 더 좋은 걸로', '엑셀 내려받기 기능 만들어줘', '커밋 메시지 써줘', 'null 체크 빠진 곳 찾아줘', 'React 표 컴포넌트로 바꿔줘', '방금 고친 것 설명해줘', '<b>굵게</b> 태그가 그대로 보이는 버그 고쳐줘', '쿼리 실행 계획 보고 인덱스 추천해줘'];
+    const files = [], now = Date.now(), OPUS = 'claude-opus-5-6', SON = 'claude-sonnet-5-6', HAI = 'claude-haiku-4-5-20251001'; let id = 0;
+    const make = (sid, cwd, model, start, turns, hour) => {
+      const L = []; let t = start, ctx = 0, cached = 0; const w = hour ? 'ephemeral_1h_input_tokens' : 'ephemeral_5m_input_tokens';
+      const row = (o, x) => L.push(JSON.stringify({ ...o, sessionId: sid, cwd, uuid: 'ex' + (++id), timestamp: new Date(t).toISOString(), isSidechain: false, ...x }));
+      const user = (c, x) => row({ type: 'user', message: { role: 'user', content: c } }, x);
+      const ai = (add, out, tools, m = model) => { ctx += add; const u = { input_tokens: 3, cache_read_input_tokens: cached, cache_creation_input_tokens: ctx - cached, output_tokens: out, cache_creation: { [w]: ctx - cached } }; cached = ctx; ctx += out; row({ type: 'assistant', message: { id: 'msg_ex' + (++id), model: m, role: 'assistant', content: tools.length ? tools : [{ type: 'text', text: '예시' }], stop_reason: tools.length ? 'tool_use' : 'end_turn', usage: u } }); };
+      for (const k of turns) {
+        t += k.wait || int(2, 14) * 6e4; if ((k.wait || 0) > 36e5 || (!hour && (k.wait || 0) > 3e5)) cached = 0;
+        if (k.compact) { row({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual', preTokens: ctx } }); user('요약', { isCompactSummary: true }); ctx = 24000; cached = 14000; }
+        if (k.cmd) user('<command-name>/' + k.cmd + '</command-name>'); else user(k.ask || asks[int(0, asks.length - 1)]);
+        const n = k.n || int(1, 7);
+        for (let i = 0; i < n; i++) {
+          t += int(3, 25) * 1000; const last = i === n - 1, tid = 'tu' + (++id), file = '/예시/src/' + ['OrderService.java', 'OrderMapper.xml', 'MemberList.jsx', 'BatchJob.java'][int(0, 3)];
+          let tool = [], res = null, add = i ? int(600, 5000) : (ctx ? 0 : 26000) + int(300, 3000), out = int(150, 1600);
+          if (k.jump && !i) add += k.jump;
+          if (k.big && i === 1) add = k.big + 800;
+          if (!last) {
+            if (k.big && !i) { tool = [{ type: 'tool_use', id: tid, name: 'Bash', input: {} }]; res = 'x'.repeat(k.big * 3.5); }
+            else if (k.write && i === n - 2) { out = 5200; tool = [{ type: 'tool_use', id: tid, name: 'Write', input: { file_path: '/예시/src/Order.java', content: 'x'.repeat(16000) } }]; res = 'ok'; }
+            else if (k.write && !i) { tool = [{ type: 'tool_use', id: tid, name: 'Read', input: { file_path: '/예시/src/Order.java' } }]; res = 'ok'; }
+            else if (k.agent && !i) { tool = [{ type: 'tool_use', id: tid, name: 'Agent', input: { prompt: '예시 조사 ' + tid } }]; res = 'ok'; }
+            else { tool = [{ type: 'tool_use', id: tid, name: ['Bash', 'Edit', 'Grep'][int(0, 2)], input: { file_path: file } }]; res = 'ok'; }
+          }
+          ai(add, out, tool, k.model || model);
+          if (tool.length) {
+            if (k.agent && !i) { const S = [], base = t; let c = 0; for (let j = 0; j < 9; j++) { t += int(4, 14) * 1000; const a = int(2000, 9000); S.push(JSON.stringify({ type: 'assistant', isSidechain: true, agentId: 'ex' + tid, sessionId: sid, cwd, uuid: 'ex' + (++id), timestamp: new Date(t).toISOString(), message: { id: 'msg_ex' + (++id), model: HAI, stop_reason: 'end_turn', content: [], usage: { input_tokens: 5, cache_read_input_tokens: c, cache_creation_input_tokens: a, output_tokens: int(200, 900), cache_creation: { ephemeral_5m_input_tokens: a } } } })); c += a; }
+              files.push({ path: 'projects/ex/' + sid + '/subagents/agent-ex' + tid + '.jsonl', text: S.join('\n') }); if (t < base) t = base; }
+            else t += int(1, 30) * 1000;
+            user([{ type: 'tool_result', tool_use_id: tid, content: res }], k.write && i === n - 2 ? { toolUseResult: { type: 'update', structuredPatch: [{ lines: ['-' + 'a'.repeat(500), '+' + 'b'.repeat(700)] }] } } : k.agent && !i ? { toolUseResult: { status: 'completed', agentId: 'ex' + tid } } : undefined);
+          }
+        }
+      }
+      files.push({ path: 'projects/ex/' + sid + '.jsonl', text: L.join('\n') });
+    };
+    const day = (d, h) => { const x = new Date(now); x.setHours(h, int(0, 40), 0, 0); return x.getTime() - d * 864e5; }, some = (n, x) => Array.from({ length: n }, () => ({ ...x }));
+    make('ex-1', '/예시/shop-api', OPUS, day(9, 9), [...some(6), { write: 1, n: 5 }, { big: 32000, n: 6 }, ...some(4), { cmd: 'review', n: 6 }]);
+    make('ex-2', '/예시/shop-web', SON, day(8, 13), [...some(9), { agent: 1, n: 4 }, ...some(4), { write: 1, n: 4 }]);
+    make('ex-3', '/예시/shop-api', OPUS, day(6, 9), [{ jump: 90000, n: 8 }, ...some(3), { jump: 95000, n: 9 }, { ask: '점심 먹고 왔어. 이어서 하자', wait: 95 * 6e4, n: 5 }, { n: 14 }, { n: 12 }, ...some(3, { n: 9 }), { compact: 1 }, ...some(3)], true);
+    make('ex-4', '/예시/batch', SON, day(5, 10), [...some(5), { big: 45000, n: 9 }, ...some(5), { cmd: 'compact-notes', n: 2 }]);
+    make('ex-5', '/예시/shop-web', OPUS, day(3, 10), [...some(8), { agent: 1, n: 5 }, { write: 1, n: 6 }, ...some(5)]);
+    make('ex-6', '/예시/batch', SON, day(2, 14), [...some(3), { model: 'example-model-x', n: 3 }, ...some(6)]);
+    make('ex-7', '/예시/shop-api', OPUS, day(1, 9), [{ jump: 120000, n: 6 }, ...some(4), { ask: '어제 하던 배치 이어서', wait: 150 * 6e4, n: 4 }, ...some(4), { big: 28000, n: 5 }]);
+    return files.map((f) => ({ path: f.path, file: new File([f.text], f.path.split('/').pop(), { lastModified: 0 }) }));
+  }
+
+  // ---------------------------------------------------------------- 단추 연결
+  $('choose').onclick = $('add').onclick = () => $('pick').click();
+  $('pick').onchange = () => { const fs = [...$('pick').files]; load({ list: fs.filter((f) => /\.jsonl$/i.test(f.name)).map((f) => ({ path: f.webkitRelativePath || f.name, file: f })), seen: fs.length, bad: 0 }); $('pick').value = ''; };
+  $('sample').onclick = () => load({ list: sampleFiles(), seen: 1, bad: 0 }, true);
+  $('cancel').onclick = () => stop && stop();
+  $('reset').onclick = () => { Object.assign(state, { files: [], keys: new Set(), sum: null, sel: null, rule: null, cur: null, sample: false }); $('app').hidden = $('filters').hidden = $('tools').hidden = $('fail').hidden = true; $('start').hidden = false; $('price').hidden = true; $('period').value = 'all'; $('dates').hidden = true; };
+  $('hide').onclick = () => { state.hide = !state.hide; $('hide').setAttribute('aria-pressed', state.hide); $('hide').textContent = state.hide ? '프롬프트 보이기' : '프롬프트 숨기기'; hover(null); drawList(); drawSide(); };
+  $('priceBtn').onclick = () => { const p = $('price'); p.hidden = !p.hidden; if (!p.hidden) p.scrollIntoView({ block: 'nearest' }); };
+  const onFilter = () => { state.sel = null; $('dates').hidden = $('period').value !== 'custom'; refresh(); };
+  for (const x of ['proj', 'period', 'd0', 'd1']) $(x).onchange = onFilter;
+  $('ymax').onchange = () => { state.sel = null; draw(); drawList(); drawSide(); };
+  $('sort').onchange = drawList; $('clearSel').onclick = clearSel;
+  const setMetric = (m) => { state.metric = m; if (state.sel) state.sel = null; for (const b of $('metric').children) b.setAttribute('aria-pressed', b.dataset.m === m); };
+  $('metric').onclick = (e) => { const m = e.target.dataset.m; if (!m) return; setMetric(m); draw(); drawList(); drawSide(); };
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || $('app').hidden) return; if (state.cur) { state.cur = null; draw(); drawList(); drawSide(); } else clearSel(); });
+  let depth = 0;
+  addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('over'); });
+  addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('over'); } });
+  addEventListener('dragover', (e) => e.preventDefault());
+  addEventListener('drop', async (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('over'); if (e.dataTransfer && e.dataTransfer.items.length) load(await fromDrop(e.dataTransfer)); });
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => { const v = $('theme').value; document.documentElement.dataset.theme = v === 'auto' ? (dark.matches ? 'dark' : 'light') : v; if (!$('app').hidden) draw(); };
+  $('theme').value = ['light', 'dark'].includes(store.get('theme')) ? store.get('theme') : 'auto';
+  $('theme').onchange = () => { store.set('theme', $('theme').value === 'auto' ? null : $('theme').value); theme(); };
+  dark.addEventListener('change', theme);
+  new ResizeObserver(() => { if (!$('app').hidden) { hover(null); draw(); } }).observe(cv.parentElement);
+  setMetric('cost'); loadPrices(); theme();
+})();
+</script>
+</body>
+</html>
