@@ -123,6 +123,7 @@ public final class ApmWebServer {
                 case "/api/same" -> same(ex, query(ex));
                 case "/api/find" -> find(ex, query(ex));
                 case "/api/sqls" -> sqls(ex, query(ex));
+                case "/api/logs" -> logs(ex, query(ex));
                 case "/api/excludes" -> excludes(ex);
                 default -> serveStatic(ex, path);
             }
@@ -333,6 +334,24 @@ public final class ApmWebServer {
         }
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         send(ex, 200, JSON, "{\"truncated\":" + truncated[0] + ",\"ids\":[" + String.join(",", ids) + "]}");
+    }
+
+    private static final Pattern LOG_LEVELS = Pattern.compile("[0-3]{0,4}");
+
+    /** 로그 검색. lv 는 보일 레벨 번호를 붙여 쓴 것(01 = 에러와 경고), 없으면 전부. */
+    private void logs(HttpExchange ex, Map<String, String> q) throws IOException {
+        long from = parseLong(q.get("from")), to = parseLong(q.get("to"));
+        List<Path> targets = targets(q.get("was"));
+        String text = q.getOrDefault("q", ""), lv = q.getOrDefault("lv", "");
+        if (targets == null || from <= 0 || to < from || to - from > 32L * 24 * 3600 * 1000
+                || text.length() > 200 || !LOG_LEVELS.matcher(lv).matches()) {
+            send(ex, 400, "text/plain", "Bad request");
+            return;
+        }
+        LogSearch search = new LogSearch(text, lv.chars().map(c -> c - '0').boxed().toList());
+        for (Path d : targets) search.scan(d, from, to);
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        send(ex, 200, JSON, search.json());
     }
 
     static final int SQLS_MAX = 300_000;
@@ -675,7 +694,7 @@ public final class ApmWebServer {
         return sb.append(']').toString();
     }
 
-    private static void str(StringBuilder sb, String s) {
+    static void str(StringBuilder sb, String s) {
         sb.append('"');
         for (char c : s.toCharArray()) {
             if (c == '"' || c == '\\') sb.append('\\').append(c);

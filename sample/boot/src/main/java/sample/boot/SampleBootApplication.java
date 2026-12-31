@@ -64,7 +64,12 @@ public class SampleBootApplication {
     @GetMapping("/checkout")
     public String checkout() {
         int n = items.list().size();
-        return remote.checkStock(n) + " / " + remote.pay(n);
+        LOG.info("checkout started: order {}, {} items", 1000 + ThreadLocalRandom.current().nextInt(9000), n);
+        long t = System.nanoTime();
+        String stock = remote.checkStock(n), paid = remote.pay(n);
+        long ms = (System.nanoTime() - t) / 1_000_000;
+        if (ms > 700) LOG.warn("payment response is slow: {} ms", ms);
+        return stock + " / " + paid;
     }
 
     /** 외부 결제 서버 흉내 */

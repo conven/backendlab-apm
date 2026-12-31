@@ -49,6 +49,7 @@ public class ItemService {
 
     private String validate(int qty) {
         if (qty <= 0) {
+            LOG.error("주문 저장 실패: 수량이 올바르지 않습니다 (qty={})", qty);
             throw new IllegalStateException("quantity must be positive: " + qty);
         }
         return "ok";

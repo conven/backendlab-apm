@@ -24,27 +24,10 @@
   </label>
   <input id="date" type="date" hidden>
   <button id="reload" class="btn" title="Reload this period" hidden>↻</button>
-  <label class="field">Y max
-    <select id="yMax">
-      <option value="auto" selected>Auto</option>
-      <option value="100">100 ms</option>
-      <option value="200">200 ms</option>
-      <option value="500">500 ms</option>
-      <option value="1000">1 s</option>
-      <option value="2000">2 s</option>
-      <option value="3000">3 s</option>
-      <option value="5000">5 s</option>
-      <option value="10000">10 s</option>
-      <option value="30000">30 s</option>
-      <option value="60000">60 s</option>
-    </select>
-  </label>
   <label class="check"><input type="checkbox" id="errorsOnly"> Errors only</label>
-  <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
-  <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
   <input id="search" type="search" placeholder="Search URL or SQL" title="URL, query string, SQL text or mapper ID" autocomplete="off">
   <div class="url-filter">
-    <button id="urlBtn" class="btn" title="Choose which URLs to show. Hidden URLs are saved.">URLs</button>
+    <button id="urlBtn" class="btn" title="Choose which URLs to show. Hidden URLs are saved.">Hide URLs</button>
     <div id="urlPanel" class="url-panel" hidden>
       <div class="url-panel-head">
         <input id="urlFind" type="search" placeholder="Filter URLs (* = any)" autocomplete="off">
@@ -59,13 +42,53 @@
     </div>
   </div>
   <div class="spacer"></div>
-  <button id="pinnedBtn" class="btn" title="Pinned requests are kept after the retention period">Pinned (0)</button>
-  <button id="theme" class="btn theme-btn"></button>
-  <select id="lang" class="lang" title="Language">
-    <option value="en">English</option>
-    <option value="ko">한국어</option>
-  </select>
+  <div class="url-filter">
+    <button id="viewBtn" class="btn">⚙ <span>View settings</span></button>
+    <div id="viewPanel" class="url-panel view-panel" hidden>
+      <label class="field"><span>Y max</span>
+        <select id="yMax">
+          <option value="auto" selected>Auto</option>
+          <option value="100">100 ms</option>
+          <option value="200">200 ms</option>
+          <option value="500">500 ms</option>
+          <option value="1000">1 s</option>
+          <option value="2000">2 s</option>
+          <option value="3000">3 s</option>
+          <option value="5000">5 s</option>
+          <option value="10000">10 s</option>
+          <option value="30000">30 s</option>
+          <option value="60000">60 s</option>
+        </select>
+      </label>
+      <label class="field"><span>Theme</span>
+        <select id="theme" title="Auto follows the IDE or the operating system.">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="field"><span>Language</span>
+        <select id="lang" class="lang">
+          <option value="en">English</option>
+          <option value="ko">한국어</option>
+        </select>
+      </label>
+      <label class="check" title="css, js, images, fonts. Errors are always shown."><input type="checkbox" id="showStatic"> Static files</label>
+      <label class="check" title="@Scheduled, Quartz and Spring Batch runs (square markers)"><input type="checkbox" id="showBatch" checked> Batch</label>
+    </div>
+  </div>
 </header>
+<nav id="nav" class="nav" aria-label="Views">
+  <button data-view="live" class="on"><span>Chart</span></button>
+  <button data-view="problems" title="Problems found in these requests, and how to fix them"><span>Problems</span><b id="navProblems" class="cnt live" hidden></b></button>
+  <button data-view="slow" title="Every request in this period, slowest first"><span>Slow requests</span></button>
+  <button data-view="errors" title="Only the requests that failed"><span>Errors</span><b id="navErrors" class="cnt err" hidden></b></button>
+  <button data-view="urls" title="Count, average and total time per URL"><span>By URL</span></button>
+  <button data-view="sqls" title="Runs, average and total time per SQL statement"><span>By SQL</span></button>
+  <button data-view="logs" title="Search the logs written while handling requests"><span>Logs</span></button>
+  <button data-view="startup" title="See what took time while the application started"><span>Startup</span><b id="navStartup" class="cnt live" hidden></b></button>
+  <button data-view="pinned" title="Pinned requests are kept after the retention period"><span>Pinned</span><b id="navPinned" class="cnt" hidden></b></button>
+</nav>
 
 <main>
   <section class="chart-card">
@@ -77,7 +100,6 @@
         <span><span class="k">Avg</span><b id="stAvg">-</b></span>
         <span><span class="k">p95</span><b id="stP95">-</b></span>
         <span><span class="k">Max</span><b id="stMax">-</b></span>
-        <button id="startupTile" class="stat-btn" title="See what took time while the application started" hidden><span class="k">Startup</span><b id="stStartup">-</b></button>
       </span>
       <span id="wasLegend" class="was-legend"></span>
       <span class="spacer"></span>
@@ -87,12 +109,13 @@
       <span class="legend"><span id="legendOk"><i class="ok"></i>OK</span> <i class="ng"></i>Error <span class="over">■ batch</span> <span class="over restart-key">┆ restart</span> <span class="over">▲ above Y max</span></span>
       <span class="win-btns" data-pane="chart"></span>
     </div>
+    <div id="insight" class="insight" hidden></div>
     <div class="chart-wrap">
       <canvas id="chart"></canvas>
       <div id="tip" class="tip" hidden></div>
-      <div id="empty" class="empty">Waiting for requests… Start Tomcat or Spring Boot from IntelliJ (Run or Debug).</div>
+      <div id="empty" class="empty"></div>
     </div>
-    <div class="hint">Click a dot for details · Drag to select requests</div>
+    <div class="hint">Click a dot for details · Drag to look at only that part</div>
   </section>
 
   <section id="panel" class="panel" hidden>
@@ -100,7 +123,8 @@
     <div id="listPane" class="list-pane">
       <div class="pane-head">
         <span id="listTitle"></span>
-        <label class="field">Sort
+        <button id="selChip" class="sel-chip" title="Show the whole period again" hidden></button>
+        <label id="sortField" class="field">Sort
           <select id="sort">
             <option value="ms">Slowest first</option>
             <option value="ts">Newest first</option>
@@ -108,12 +132,15 @@
             <option value="total">Most total time</option>
           </select>
         </label>
-        <button id="groupBtn" class="btn" title="Group the selected requests by URL">By URL</button>
-        <button id="sqlGroupBtn" class="btn" title="Group the SQL of the selected requests by statement">By SQL</button>
         <span class="win-btns" data-pane="list"></span>
         <button id="closePanel" class="close" title="Close (Esc)">✕</button>
       </div>
-      <div class="list-scroll"><table id="list" class="list"></table></div>
+      <div id="logTools" class="log-tools" hidden>
+        <input id="logQ" type="search" placeholder="Search logs: message, class, exception" title="Words separated by spaces must all match · &quot;exact phrase&quot; · -exclude" autocomplete="off">
+        <span id="logLevels" class="log-levels"></span>
+        <span class="muted log-help">word word = all · "exact phrase" · -exclude</span>
+      </div>
+      <div class="list-scroll"><div id="startups" class="su-cards" hidden></div><div id="problems" class="problems" hidden></div><table id="list" class="list"></table></div>
     </div>
   </section>
 </main>
@@ -129,6 +156,7 @@
 </div>
 <div id="toast" class="toast" hidden></div>
 <script src="i18n.js"></script>
+<script src="guide.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

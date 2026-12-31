@@ -29,6 +29,17 @@ intellijPlatform {
     pluginConfiguration {
         version = project.version.toString()
         changeNotes = """
+            <h3>0.9.3</h3>
+            <ul>
+              <li>Problems tab: errors, N+1, slow SQL, slow outgoing calls and slow app code are found for you, with the SQL,
+                  method or source line behind each one and suggestions on how to fix it. Works with built-in rules,
+                  nothing is sent anywhere</li>
+              <li>The most important problems are also shown above the chart, and in a "How to fix" tab of the request detail</li>
+              <li>Log search: find log lines across all requests by words, "exact phrase" or -exclude, and by level</li>
+              <li>Tabs for the chart, problems, slow requests, errors, URLs, SQL, logs, startup and pinned requests</li>
+              <li>View settings: Y axis maximum, theme, language, static files and batch are in one place</li>
+              <li>The startup tab shows every server, also while it is still starting</li>
+            </ul>
             <h3>0.9.2</h3>
             <ul>
               <li>Startup analysis: see where the application startup time went (component scan, beans, database connection,

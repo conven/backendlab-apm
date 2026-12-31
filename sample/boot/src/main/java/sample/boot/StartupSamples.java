@@ -31,7 +31,7 @@ class StartupSamples {
 
     static class SearchClient {
         SearchClient() {
-            pause(900);
+            pause(Integer.getInteger("sample.client.delay", 900));
         }
     }
 

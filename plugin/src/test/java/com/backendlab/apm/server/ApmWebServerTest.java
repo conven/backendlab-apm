@@ -159,6 +159,34 @@ class ApmWebServerTest {
     }
 
     @Test
+    void logsAreSearchedByWordsPhraseAndLevel() throws Exception {
+        Path d = Files.createDirectories(root.resolve("l"));
+        long t = System.currentTimeMillis() - 60_000;
+        String head = "{\"t\":\"req\",\"id\":\"ID\",\"ts\":" + t + ",\"ms\":50,\"m\":\"GET\",\"u\":\"/a\",\"s\":200,";
+        Files.writeString(d.resolve(History.day(t) + ".jsonl"),
+                head.replace("ID", "1-1") + "\"d\":{\"sql\":[{\"q\":\"x ,\\\"log\\\":[ saved\"}],\"log\":["
+                        + "{\"o\":1.5,\"lv\":\"INFO\",\"lg\":\"shop.OrderService\",\"msg\":\"order  saved [\\\"42\\\"]\"},"
+                        + "{\"o\":2,\"lv\":\"ERROR\",\"lg\":\"shop.PayClient\",\"msg\":\"pay failed\",\"x\":\"java.io.IOException: 시간 초과\"}]}}\n"
+                        + head.replace("ID", "1-2") + "\"d\":{\"sql\":[],\"log\":[{\"o\":9,\"lv\":\"WARN\",\"lg\":\"shop.OrderService\",\"msg\":\"order not saved\"}]}}\n"
+                        + head.replace("ID", "1-3") + "\"d\":{\"sql\":[],\"log\":[]}}\n");
+        String url = "/api/logs?was=l&from=" + (t - 1000) + "&to=" + (t + 1000);
+        String all = body(get(url, "localhost"));
+        assertTrue(all.contains("\"counts\":{\"l/1-1\":[1,0,1,0],\"l/1-2\":[0,1,0,0]}"), all);
+        assertTrue(all.indexOf("not saved") < all.indexOf("pay failed") && all.indexOf("pay failed") < all.indexOf("order  saved"), all); // 새 줄부터
+        String words = body(get(url + "&q=SAVED%20orderservice", "localhost")); // 모두 포함, 로거 이름도, SQL 은 대상 아님
+        assertTrue(words.contains("\"counts\":{\"l/1-1\":[0,0,1,0],\"l/1-2\":[0,1,0,0]}"), words);
+        String phrase = body(get(url + "&q=%22order%20saved%22", "localhost"));
+        assertTrue(phrase.contains("[\\\"42\\\"]") && !phrase.contains("not saved"), phrase);
+        String not = body(get(url + "&q=order%20-not", "localhost"));
+        assertTrue(not.contains("1-1") && !not.contains("1-2"), not);
+        assertTrue(body(get(url + "&q=%EC%8B%9C%EA%B0%84", "localhost")).contains("pay failed")); // 예외 메시지, 한글
+        String warn = body(get(url + "&lv=1", "localhost")); // 레벨을 골라도 줄 수는 전부 센다
+        assertTrue(warn.contains("not saved") && !warn.contains("pay failed") && warn.contains("[1,0,1,0]"), warn);
+        assertTrue(get(url + "&lv=9", "localhost").contains("400"));
+        assertTrue(get("/api/logs?was=nope&from=1&to=2", "localhost").contains("400"));
+    }
+
+    @Test
     void sqlsGroupsStatementsPerRequest() throws Exception {
         Path d = Files.createDirectories(root.resolve("s"));
         long t = System.currentTimeMillis() - 60_000;

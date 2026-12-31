@@ -12,7 +12,15 @@ No VM options to type, no server to install, no account. Records stay on your PC
 
 ## Screenshots
 
-**Find where the time went** — group the requests you dragged over by URL, or their SQL by statement
+**Problems and how to fix them** — errors, N+1 and slow spots are found for you, with the evidence and what to try. Built-in rules, no AI service
+
+![Problems and how to fix them](docs/images/problems.png)
+
+**Search the logs** — across all recorded requests, by words and level. Click a line to open its request
+
+![Log search](docs/images/logs.png)
+
+**Find where the time went** — requests by URL, or their SQL by statement
 
 | By URL | By SQL |
 |---|---|
@@ -45,6 +53,8 @@ Screenshots are made with the sample app in [`sample/boot`](sample/boot).
 ## Features
 
 - **Response time distribution chart**: every request is a dot, errors are red, batch runs are squares, restarts are marked. Click a dot for details, drag to list requests. Live, or look back by period or date
+- **Problems**: errors, N+1, slow SQL, slow outgoing calls and slow app code, most costly first, with the SQL, method or source line behind each one and suggestions on how to fix it. Built-in rules on your PC, nothing is sent anywhere
+- **Log search** across all recorded requests: words, `"exact phrase"`, `-exclude` and level
 - **Search** by URL, query parameter, SQL text or MyBatis mapper ID; filter by WAS and errors
 - **URL filter**: hide polling or batch URLs from a list with counts or by `*` pattern; hidden URLs are saved
 - **By URL / By SQL** summaries: count, errors, average, p95, max and total time
@@ -128,6 +138,8 @@ This project is licensed under the [MIT License](LICENSE).
 ### 지원 기능
 
 - **응답시간 분포도**: 요청 하나가 점 하나. 파랑은 정상, 빨강은 에러, 네모는 배치, 초록 점선은 WAS 재시작. 점을 누르면 상세, 드래그하면 요청 목록
+- **문제점과 해결 가이드**: 에러, N+1, 느린 SQL, 느린 외부 호출, 느린 앱 코드를 찾아 근거(SQL, 메서드, 소스 줄)와 해볼 일을 알려줍니다. 내 PC에서 정해진 규칙으로만 찾고 외부로 보내지 않습니다
+- **로그 검색**: 기록된 모든 요청의 로그를 단어, `"정확한 문구"`, `-제외할 말`, 레벨로 찾기
 - **검색**: URL, 쿼리 파라미터, SQL 문, MyBatis mapper ID로 찾기. WAS별·에러만 걸러 보기
 - **URL 필터**: 계속 올라오는 폴링·배치 URL을 건수 목록이나 `*` 패턴으로 숨기기. 숨긴 URL은 저장
 - **URL별 / SQL별 요약**: 건수, 에러, 평균, p95, 최대, 총 시간. 시간을 가장 많이 쓴 곳을 바로 찾습니다

@@ -65,7 +65,10 @@
     rows: [],         // 목록에 보이는 요청
     listRows: null,   // 목록에 지금 그린 순서 그대로. 상세에서 앞뒤로 넘길 때 쓴다
     tab: null,        // 상세에서 고른 탭. 앞뒤로 넘길 때 유지한다
-    listMode: 'sel',  // 'sel' 드래그 선택 | 'pinned' 고정 목록
+    view: 'live',     // 위 탭: live, slow, errors, urls, sqls, logs, startup, pinned
+    listMode: 'sel',  // 'sel' 지금 기간(드래그했으면 그 구간) | 'pinned' 고정 목록
+    startups: [],
+    focusLog: null,   // 로그 탭에서 고른 줄 번호. 상세 로그 탭에서 강조한다
     group: null,      // 목록을 요약으로 본다: 'url' URL별, 'sql' SQL별
     only: null,       // 요약에서 고른 줄의 요청만 본다: { kind: 'url', key } | { kind: 'sql', keys: Set, q }
     focusSql: null,   // SQL별에서 고른 문장. 상세 SQL 탭에서 강조한다
@@ -152,14 +155,16 @@
     state.starts = [];
     state.sqlHits = null;
     state.startups = [];
-    state.startup = null;
-    $('startupTile').hidden = true;
+    state.only = null;
+    state.focusSql = null;
+    logData = null;
+    state.paused = null;
     loadStartups();
     closePanel();
-    state.paused = null;
     renderLegend();
     const period = $('period').value;
     if (period === 'live') {
+      state.loading = false;
       state.range = null;
       openStream(Date.now() - WINDOW_MS);
     } else {
@@ -187,20 +192,23 @@
       to = new Date(y, m - 1, d + 1).getTime() - 1;
     }
     state.range = { from, to };
+    state.loading = true;
     setConn(false, i18n('Loading…'));
     const was = state.was;
     let data;
     try {
       const res = await fetch('/api/history?was=' + encodeURIComponent(was) + '&from=' + from + '&to=' + to, { cache: 'no-store' });
       data = await res.json();
-    } catch (e) { setConn(false, i18n('Load failed')); return; }
+    } catch (e) { if (state.range && state.range.from === from) { state.loading = false; setConn(false, i18n('Load failed')); } return; }
     if (state.was !== was || !state.range || state.range.from !== from) return; // 그새 바꿨다
+    state.loading = false;
     state.points = data.items.sort((a, b) => a.ts - b.ts);
     state.ids = new Set(state.points.map(keyOf));
     state.starts = data.starts;
     setConn(false, (data.truncated ? i18n('First {n} requests', { n: data.items.length.toLocaleString() }) + ' · ' : '') + i18n('History'));
     state.drawSig = '';
     updateStats();
+    if (state.view !== 'live') refreshView();
     if ($('search').value.trim()) findSql(0);
   }
 
@@ -211,6 +219,7 @@
     es.onmessage = (ev) => {
       let arr;
       try { arr = JSON.parse(ev.data); } catch (e) { return; }
+      const first = !state.points.length;
       for (const r of arr) {
         if (r.t === 'start') { addStart(r); continue; }
         const k = keyOf(r);
@@ -224,6 +233,7 @@
       }
       if ($('search').value.trim() && Date.now() - sqlLast > 3000) findSql(0); // 새로 들어온 요청도 SQL 로 찾는다
       updateStats();
+      if (first && state.points.length && state.view !== 'live') refreshView(); // WAS 를 바꾼 직후 빈 목록으로 두지 않는다
     };
     es.onerror = () => {
       setConn(false);
@@ -275,7 +285,7 @@
     exclMemo.clear();
     excludeVer++;
     state.drawSig = '';
-    $('urlBtn').textContent = excludes.size ? i18n('URLs') + ' (' + excludes.size + ')' : i18n('URLs');
+    $('urlBtn').textContent = i18n('Hide URLs') + (excludes.size ? ' (' + excludes.size + ')' : '');
     $('urlBtn').title = excludes.size ? i18n('{n} hide rules. Click to change.', { n: excludes.size }) : i18n('Choose which URLs to show. Hidden URLs are saved.');
     $('urlBtn').classList.toggle('on', excludes.size > 0);
     refilter();
@@ -394,6 +404,10 @@
       $('stP95').textContent = fmtMs(ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))]);
       $('stMax').textContent = fmtMs(ms[ms.length - 1]);
     }
+    $('navErrors').hidden = !errN;
+    $('navErrors').textContent = errN.toLocaleString();
+    if (!v.length) updateEmpty();
+    findProblems(v);
     $('fitBtn').hidden = isLive();
     $('fitBtn').classList.toggle('on', state.fit);
     const btn = $('liveBtn');
@@ -415,12 +429,13 @@
     updateStats();
   }
 
+  /** 드래그 선택을 푼다. 실시간 탭이면 목록도 닫고, 다른 탭이면 기간 전체를 다시 보인다 */
   function closePanel() {
     state.sel = null;
-    state.rows = [];
-    state.listMode = 'sel';
-    state.listRows = null;
     hideDetail();
+    if (state.view !== 'live') { refreshView(); return; }
+    state.rows = [];
+    state.listRows = null;
     $('panel').hidden = true;
     if (layout.max === 'list') { layout.max = ''; applyLayout(); }
   }
@@ -435,7 +450,10 @@
   /** 팝업만 닫는다. 목록 없이 점을 눌러 연 것이면 실시간으로 돌아간다 */
   function closeDetail() {
     hideDetail();
-    if ($('panel').hidden && isLive()) resume();
+    if (!isLive() || state.sel) return;
+    if (state.view === 'live') { if ($('panel').hidden) resume(); return; }
+    state.paused = null;
+    updateStats();
   }
   /** 목록 순서로 앞뒤 요청 */
   function navIndex() {
@@ -705,15 +723,12 @@
     if (d.moved) {
       const x0 = Math.max(L.pad.l, Math.min(d.x0, d.x1)), x1 = Math.min(L.pad.l + L.pw, Math.max(d.x0, d.x1));
       const y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
-      state.sel = { t0: L.T(x0), t1: L.T(x1), m0: Math.max(0, L.M(y1)), m1: L.M(y0), top: y0 <= L.pad.t + 8 };
+      state.sel = { t0: L.T(x0), t1: L.T(x1), m0: Math.max(0, L.M(y1)), m1: L.M(y0), top: y0 <= L.pad.t + 8, yMax: L.yMax };
       pause();
-      const yMax = L.yMax;
-      state.listMode = 'sel';
       state.only = null;
       state.focusSql = null;
-      state.rows = visible().filter((r) => inSel(r, yMax));
       draw(); // 확정한 네모를 바로 그린다(다음 주기를 기다리지 않는다)
-      renderList();
+      refreshView();
     } else {
       const r = nearest(d.x0, d.y0);
       if (r) {
@@ -744,6 +759,426 @@
     tip.style.left = tx + 'px'; tip.style.top = ty + 'px';
   });
   canvas.addEventListener('mouseleave', () => { state.hover = null; tip.hidden = true; placeHover(); });
+
+  // ---------------------------------------------------------------- 위 탭
+  // ---------------------------------------------------------------- 문제점
+  const PROBLEM = { err: 'Error', n1: 'N+1 suspected', many: 'Many SQL statements', sql: 'Slow SQL', http: 'Slow external call', code: 'Slow app code', startup: 'Slow startup' };
+  const PROBLEM_CLS = { err: 'err', n1: 'warn', many: 'warn', sql: 'c-sql', http: 'c-http', code: 'c-code', startup: 'warn' };
+  const SLOW_STARTUP = 60000;
+  const errName = (r) => (r.x ? r.x.split(/[:\s]/)[0].split('.').pop() : 'HTTP ' + r.s);
+  const problemKinds = (r) => APM_GUIDE.kinds(r, isStatic(r));
+
+  /** 요청들을 문제 종류 + URL(에러는 에러 종류까지)로 묶는다. 많이 잃은 순 */
+  function problemsOf(rows) {
+    const m = new Map();
+    for (const r of rows) {
+      for (const kind of problemKinds(r)) {
+        const key = kind + '\u0000' + groupKey(r) + (kind === 'err' ? '\u0000' + errName(r) : '');
+        let p = m.get(key);
+        if (!p) m.set(key, p = { key, kind, r, n: 0, weight: 0, top: -1, ms: 0 });
+        const w = APM_GUIDE.weight(kind, r), rank = kind === 'err' ? r.ts : kind === 'n1' ? r.n1 : w; // 대표 요청: 가장 심한 것, 에러는 최근 것
+        p.n++; p.weight += w; p.ms += r.ms;
+        if (rank > p.top) { p.top = rank; p.r = r; }
+      }
+    }
+    if (!state.sel) {
+      // WAS 마다 마지막 기동이 1분을 넘으면
+      const last = new Map();
+      for (const r of state.startups) if (!last.has(r.w) || last.get(r.w).ts < r.ts) last.set(r.w, r);
+      for (const r of last.values()) if (startupMs(r) >= SLOW_STARTUP) m.set('startup' + r.w, { key: 'startup' + r.w, kind: 'startup', r, n: 1, weight: startupMs(r), ms: startupMs(r) });
+    }
+    return [...m.values()].sort((a, b) => b.weight - a.weight);
+  }
+  const problemFact = (p) => {
+    const r = p.r;
+    if (p.kind === 'err') return errName(r) + (r.x ? ' ' + r.x.split(':').slice(1).join(':').trim() : '');
+    if (p.kind === 'n1') return i18n('same SQL × {n}', { n: r.n1 });
+    if (p.kind === 'many') return i18n('{n} SQL statements', { n: r.sc });
+    if (p.kind === 'sql') return 'SQL ' + fmtMs(r.st) + ' / ' + fmtMs(r.ms);
+    if (p.kind === 'http') return i18n('External call') + ' ' + fmtMs(r.ht) + ' / ' + fmtMs(r.ms);
+    if (p.kind === 'startup') return fmtMs(startupMs(r));
+    return i18n('App code') + ' ' + fmtMs(APM_GUIDE.weight('code', r)) + ' / ' + fmtMs(r.ms);
+  };
+  const problemWhere = (p) => (p.kind === 'startup' ? wasName(p.r.w) : reqLabel(p.r));
+
+  /** 분포도 위 한 줄과 탭의 건수. 요청이 바뀌었을 때만 다시 센다 */
+  let problemSig = '', openProblem = null;
+  function findProblems(v) {
+    const last = v[v.length - 1];
+    const sig = [lang, state.was, v.length, v.length && keyOf(v[0]), last && keyOf(last), state.startups.length, !!state.sel].join('|');
+    if (sig === problemSig) return;
+    problemSig = sig;
+    const list = problemsOf(v);
+    $('navProblems').hidden = !list.length;
+    $('navProblems').textContent = list.length.toLocaleString();
+    const box = $('insight');
+    box.textContent = '';
+    box.hidden = !list.length;
+    if (!list.length) return;
+    box.appendChild(el('span', null, i18n('Look at these first')));
+    // 종류가 다른 것부터 세 개
+    const picks = list.filter((p, i) => list.findIndex((x) => x.kind === p.kind) === i).slice(0, 3);
+    for (const p of picks) {
+      const b = box.appendChild(el('button', 'chip'));
+      b.appendChild(el('b', PROBLEM_CLS[p.kind], i18n(PROBLEM[p.kind])));
+      b.appendChild(el('span', null, problemWhere(p)));
+      b.appendChild(el('span', 'muted', problemFact(p)));
+      b.title = problemWhere(p) + ' · ' + problemFact(p) + '\n' + i18n('See how to fix it');
+      b.addEventListener('click', () => { openProblem = p.key; setView('problems'); });
+    }
+    if (list.length > picks.length) {
+      const more = box.appendChild(el('button', 'as-link', i18n('All {n}', { n: list.length })));
+      more.addEventListener('click', () => setView('problems'));
+    }
+  }
+
+  function renderProblems() {
+    const box = $('problems'), scroll = document.querySelector('.list-scroll'), top = scroll.scrollTop;
+    const list = problemsOf(state.rows);
+    box.hidden = false;
+    box.textContent = '';
+    $('list').textContent = '';
+    state.listRows = null;
+    $('listTitle').textContent = i18n('{n} problems', { n: list.length.toLocaleString() }) + ' · ' + i18n('{n} requests', { n: state.rows.length.toLocaleString() });
+    if (!list.length) {
+      box.appendChild(el('div', 'muted pad', i18n(state.rows.length ? 'No problems found: no errors, no repeated SQL and nothing over {ms} ms.' : 'No requests in this period.', { ms: APM_GUIDE.SLOW_MS })));
+      return;
+    }
+    for (const p of list.slice(0, 50)) {
+      const card = box.appendChild(el('div', 'problem' + (p.key === openProblem ? ' open' : '')));
+      const head = card.appendChild(el('button', 'p-head'));
+      head.setAttribute('aria-expanded', p.key === openProblem);
+      head.appendChild(el('span', 'tog', p.key === openProblem ? '▾' : '▸'));
+      head.appendChild(el('b', 'p-kind ' + PROBLEM_CLS[p.kind], i18n(PROBLEM[p.kind])));
+      if (state.was === ALL && p.kind !== 'startup') head.appendChild(el('span', 'wdot')).style.background = state.colors[p.r.w] || OK;
+      const where = head.appendChild(el('span', 'p-where', problemWhere(p)));
+      where.title = (state.was === ALL ? wasName(p.r.w) + ' · ' : '') + problemWhere(p);
+      head.appendChild(el('span', 'p-fact muted', problemFact(p)));
+      head.appendChild(el('span', 'p-n', p.kind === 'startup' ? '' : i18n('{n} times', { n: p.n.toLocaleString() })));
+      head.addEventListener('click', () => { openProblem = p.key === openProblem ? null : p.key; renderProblems(); });
+      if (p.key === openProblem) renderProblemBody(card.appendChild(el('div', 'p-body')), p);
+    }
+    scroll.scrollTop = top;
+  }
+
+  const guideCache = new Map(); // 대표 요청의 상세. 실시간으로 다시 그릴 때마다 읽지 않는다
+  async function renderProblemBody(body, p) {
+    const k = keyOf(p.r);
+    if (p.kind !== 'startup') {
+      if (!guideCache.has(k)) {
+        body.appendChild(el('div', 'muted', i18n('Loading…')));
+        const full = await fetchRequest(p.r);
+        if (guideCache.size > 50) guideCache.clear();
+        if (full) guideCache.set(k, full);
+        body.textContent = '';
+        if (!full) { body.appendChild(el('div', 'muted', i18n('Detail is not available for this request.'))); return; }
+      }
+      renderGuide(body, p.kind, p.r, guideCache.get(k).d || {});
+    } else {
+      body.appendChild(el('p', 'p-why', i18n('This server took {t} to start.', { t: fmtMs(startupMs(p.r)) })));
+      stepList(body, [['Open the startup analysis. It shows what took the time and how to shorten each part.'],
+        ['Turn off what you do not need on your PC with a profile: message consumers, schedulers, cache warm-up.']]);
+    }
+    const bar = body.appendChild(el('div', 'p-actions'));
+    const open = bar.appendChild(el('button', 'btn', i18n(p.kind === 'startup' ? 'Open the startup analysis' : p.kind === 'err' ? 'Open the latest request' : 'Open the worst request')));
+    open.addEventListener('click', () => openDetail(p.r));
+    if (p.n > 1) {
+      const all = bar.appendChild(el('button', 'btn', i18n('Show these {n} requests', { n: p.n.toLocaleString() })));
+      all.addEventListener('click', () => {
+        const keys = new Set(state.rows.filter((r) => problemKinds(r).includes(p.kind) && groupKey(r) === groupKey(p.r) && (p.kind !== 'err' || errName(r) === errName(p.r))).map(keyOf));
+        state.only = { kind: 'problem', keys };
+        refreshView();
+      });
+    }
+  }
+
+  const stepList = (parent, steps) => {
+    const ol = parent.appendChild(el('ol', 'p-steps'));
+    steps.forEach(([text, vars]) => ol.appendChild(el('li', null, i18n(text, vars))));
+  };
+  /** 문제 하나의 이유, 근거(SQL, 메서드, 줄), 할 일. 문제점 탭과 상세의 가이드 탭이 같이 쓴다 */
+  function renderGuide(body, kind, r, d) {
+    const sqls = sqlsOf(d), res = d.res || {};
+    let hot = null;
+    for (const k of buildFlowTree(d.flow || [], sqls, [], d.http).nodes) {
+      const ms = k.self - k.kids.reduce((a, x) => a + (x.type === 'sql' ? x.s.ms : x.type === 'http' ? x.h.ms : 0), 0);
+      if (!hot || ms > hot.ms) hot = { c: k.n.c, m: k.n.m, ms };
+    }
+    // 원인 예외(마지막 Caused by) 안의 첫 앱 줄, 없으면 전체에서
+    let line = null;
+    const parts = ((d.err && d.err.stack) || '').split(/\n(?=\s*Caused by:)/).reverse();
+    for (const part of parts) {
+      const m = line ? null : part.split('\n').map((l) => FRAME.exec(l)).find((x) => x && !LIB_FRAME.test(x[2]) && !/\$\$/.test(x[2]));
+      if (m) line = { c: m[2], m: m[3], file: m[4], line: m[5] };
+    }
+    const g = APM_GUIDE.guide(kind, r, d, sqls, hot, line);
+    body.appendChild(el('p', 'p-why', i18n(...g.why)));
+    if (kind === 'err' && d.err && d.err.type) body.appendChild(el('div', 'x', d.err.type + (d.err.msg ? ': ' + d.err.msg : '')));
+    for (const f of g.facts) {
+      const box = body.appendChild(el('div', 'p-evidence'));
+      if (f.t === 'sql') {
+        const top = box.appendChild(el('div', 'sql-meta'));
+        top.appendChild(el('span', 'dur', (f.n ? '× ' + f.n + ' · ' : '') + fmtMs(f.n ? f.ms : f.s.ms)));
+        if (f.s.mid) top.appendChild(midLink(f.s.mid, res[f.s.mid]));
+        box.appendChild(sqlText(f.s.q || ''));
+        if (f.s.x) box.appendChild(el('div', 'x', f.s.x));
+      } else if (f.t === 'method') {
+        box.appendChild(el('span', 'muted', i18n(f.label) + ' '));
+        box.appendChild(methodLink(f.c, f.m));
+        box.appendChild(el('span', 'muted', ' ' + fmtMs(f.ms)));
+      } else if (f.t === 'http') {
+        box.appendChild(el('div', 'http-line', f.h.m + ' ' + f.h.u + ' · ' + fmtMs(f.h.ms)));
+      } else {
+        box.appendChild(el('span', 'muted', i18n('First line of your code') + ' '));
+        const a = box.appendChild(el('a', 'link frame', f.file + ':' + f.line));
+        a.href = '#';
+        a.title = i18n('Open in IntelliJ');
+        a.addEventListener('click', (e) => { e.preventDefault(); openLine(f.c, f.m, f.line); });
+      }
+    }
+    body.appendChild(el('div', 'side-title', i18n('Try this')));
+    stepList(body, g.steps);
+  }
+
+  const VIEW_SORT = { live: 'ms', slow: 'ms', errors: 'ts', urls: 'total', sqls: 'total', pinned: 'ts' };
+  function setView(v) {
+    if (v === state.view && !state.only) return;
+    const changed = v !== state.view;
+    state.view = v;
+    document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    document.body.classList.toggle('tabbed', v !== 'live');
+    document.body.classList.toggle('no-chart', v === 'startup' || v === 'pinned');
+    state.only = null;
+    state.focusSql = null;
+    state.listMode = v === 'pinned' ? 'pinned' : 'sel';
+    if (changed) {
+      if (VIEW_SORT[v]) $('sort').value = VIEW_SORT[v];
+      $('list').textContent = '';
+      $('listTitle').textContent = '';
+      document.querySelector('.list-scroll').scrollTop = 0;
+    }
+    if (v !== 'live' && (layout.max === 'chart' || layout.min.has('list'))) {
+      if (layout.max === 'chart') layout.max = '';
+      layout.min.delete('list');
+      applyLayout();
+    }
+    $('logTools').hidden = v !== 'logs';
+    $('sortField').hidden = v === 'logs' || v === 'startup' || v === 'problems';
+    $('closePanel').hidden = v !== 'live';
+    $('startups').hidden = true;
+    $('problems').hidden = true;
+    state.drawSig = '';
+    if (v === 'live' && !state.sel) { if (isLive()) resume(); else closePanel(); return; }
+    refreshView();
+    if (v === 'logs' && changed) $('logQ').focus({ preventScroll: true });
+  }
+
+  /** 지금 탭을 다시 그린다. 드래그한 구간이 있으면 그 안의 요청만 */
+  let viewSig = '';
+  function refreshView() {
+    const v = state.view, s = state.sel;
+    $('selChip').hidden = !s || v === 'startup' || v === 'pinned';
+    if (s) $('selChip').textContent = fmtTime(s.t0, true) + ' – ' + fmtTime(s.t1, true) + ' ✕';
+    $('panel').hidden = false;
+    viewSig = viewSigNow();
+    if (v === 'startup') { renderStartupView(); return; }
+    state.group = state.only ? null : v === 'urls' ? 'url' : v === 'sqls' ? 'sql' : null;
+    if (v === 'pinned') state.rows = [...state.pins.values()];
+    else {
+      state.rows = visible().filter((r) => inSel(r, s ? s.yMax : Infinity));
+      if (v === 'errors') state.rows = state.rows.filter((r) => r.e);
+    }
+    if (v === 'logs') { loadLogs(); return; }
+    $('sortField').hidden = v === 'problems' && !state.only;
+    $('problems').hidden = true;
+    if (v === 'problems' && !state.only) { renderProblems(); return; }
+    const box = document.querySelector('.list-scroll'), top = box.scrollTop;
+    renderList();
+    box.scrollTop = top;
+  }
+  const viewSigNow = () => state.points.length + '|' + (state.points.length ? keyOf(state.points[state.points.length - 1]) : '') + '|' + Math.floor(Date.now() / 10000);
+
+  /** 실시간이면 탭 내용도 따라간다. 상세를 보거나 글자를 고르는 중에는 바꾸지 않는다 */
+  function tickView() {
+    document.querySelectorAll('.su-elapsed').forEach((e) => { e.textContent = fmtMs(Date.now() - Number(e.dataset.since)); });
+    if (state.view === 'live' || state.view === 'pinned' || state.view === 'startup' || !isLive() || state.paused || !$('pop').hidden) return;
+    if (viewSig === viewSigNow() || logBusy || sqlBusy) return;
+    if ((state.view === 'logs' || state.view === 'sqls') && Date.now() < readNext) return;
+    // 줄이 바뀌면 누르려던 줄이 밀린다. 목록 위에서 마우스를 움직이거나 누르는 동안은 그대로 둔다
+    if (listDown || Date.now() - listMoved < 2500) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && $('listPane').contains(sel.anchorNode)) return;
+    refreshView();
+  }
+
+  let listMoved = 0, listDown = false;
+  $('listPane').addEventListener('mousemove', () => { listMoved = Date.now(); });
+  $('listPane').addEventListener('mousedown', () => { listDown = true; });
+  window.addEventListener('mouseup', () => { setTimeout(() => { listDown = false; }); }); // click 이 끝난 다음에 푼다
+
+  // 로그와 SQL별은 하루 기록 파일을 읽는다. 실시간에서는 3초보다 자주, 걸린 시간의 10배보다 자주 읽지 않는다
+  let readNext = 0;
+  const readDone = (began) => { readNext = Date.now() + Math.max(3000, (Date.now() - began) * 10); };
+
+  /** 분포도에 점이 없을 때: 왜 비었는지, 지금 어디까지 됐는지 */
+  let emptySig = '';
+  function updateEmpty() {
+    const box = $('empty'), { from, to } = win();
+    const hidden = state.points.filter((r) => r.ts >= from && r.ts <= to).length;
+    const mine = state.wasList.filter((w) => state.was === ALL || w.id === state.was);
+    const running = mine.filter((w) => w.running), starting = isLive() ? startingList() : [];
+    const sig = [lang, state.loading, hidden, isLive(), running.map((w) => w.id), starting.map((w) => w.id + Math.floor((Date.now() - w.startedAt) / 1000))].join('|');
+    if (sig === emptySig) return;
+    emptySig = sig;
+    box.textContent = '';
+    if (state.loading) { box.appendChild(el('div', null, i18n('Loading…'))); return; }
+    if (hidden) {
+      box.appendChild(el('div', null, i18n('{n} requests are hidden by the filters above (search, errors only, static files, batch, URLs).', { n: hidden.toLocaleString() })));
+      return;
+    }
+    if (!isLive()) { box.appendChild(el('div', null, i18n('No requests in this period.'))); return; }
+    const names = (list) => list.slice(0, 3).map((w) => w.name).join(', ') + (list.length > 3 ? ' +' + (list.length - 3) : '');
+    const steps = box.appendChild(el('ol', 'steps'));
+    const step = (cls, title, text) => {
+      const li = steps.appendChild(el('li', cls));
+      li.appendChild(el('b', null, title));
+      li.appendChild(el('span', null, text));
+    };
+    const up = running.filter((w) => !starting.includes(w));
+    step(running.length ? 'done' : 'now', i18n('Start the server'),
+      running.length ? names(running) : i18n('Run or Debug Tomcat or Spring Boot in IntelliJ.'));
+    step(up.length ? 'done' : starting.length ? 'now' : '', i18n('Wait until it has started'),
+      starting.length ? starting.slice(0, 3).map((w) => w.name + ' ' + fmtMs(Date.now() - w.startedAt)).join(', ') : up.length ? i18n('Started') : '');
+    step(up.length ? 'now' : '', i18n('Open a page of your app'), i18n('Every request appears here as a dot.')
+      + (up.length ? ' ' + i18n('No requests in the last 5 minutes.') : ''));
+  }
+
+  // ---------------------------------------------------------------- 로그 탭
+  const LEVELS = ['ERROR', 'WARN', 'INFO', 'DEBUG'];
+  const MAX_LOG_ROWS = 1000;
+  const logLevels = new Set(); // 고른 레벨 번호. 비어 있으면 전부
+  let logData = null, logBusy = false, logSeq = 0, logTimer = 0;
+
+  /** 강조할 말: 서버(LogSearch)와 같은 규칙으로 나누고 제외(-)는 뺀다 */
+  function logTerms() {
+    const out = [];
+    for (const m of $('logQ').value.matchAll(/(-?)"([^"]*)"?|(-?)(\S+)/g)) {
+      const t = (m[2] != null ? m[2] : m[4]).trim();
+      if (t && !(m[2] != null ? m[1] : m[3])) out.push(t);
+    }
+    return out;
+  }
+  /** text 를 넣되 찾은 말은 <mark> 로. 글자는 textContent 로만 들어간다 */
+  function markText(parent, text, terms) {
+    if (!terms.length) { parent.appendChild(document.createTextNode(text)); return parent; }
+    const re = new RegExp(terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('|'), 'gi');
+    let last = 0;
+    for (const m of text.matchAll(re)) {
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      parent.appendChild(el('mark', null, m[0]));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+    return parent;
+  }
+
+  async function loadLogs() {
+    const seq = ++logSeq, was = state.was, { from, to } = win(), s = state.sel;
+    if (!was) return;
+    if (!logData) $('listTitle').textContent = i18n('Loading…');
+    logBusy = true;
+    const began = Date.now();
+    let data = null;
+    try {
+      const res = await fetch('/api/logs?was=' + encodeURIComponent(was) + '&from=' + Math.floor(s ? s.t0 : from) + '&to=' + Math.ceil(s ? s.t1 : to)
+        + '&q=' + encodeURIComponent($('logQ').value.trim().slice(0, 200)) + '&lv=' + [...logLevels].sort().join(''), { cache: 'no-store' });
+      if (res.ok) data = await res.json();
+    } catch (e) { /* 아래에서 안내 */ }
+    if (seq !== logSeq) return; // 그새 바꿨다
+    logBusy = false;
+    readDone(began);
+    if (state.view !== 'logs' || state.was !== was) return;
+    if (!data) { $('listTitle').textContent = i18n('Load failed'); return; }
+    if (state.loading) return; // 요청 목록을 받으면 다시 부른다
+    logData = data;
+    renderLogView();
+  }
+
+  function renderLogView() {
+    // 분포도에 보이는 요청의 로그만. 기동 로그는 구간을 고르지 않았을 때 함께 보인다
+    const reqs = new Map(state.rows.map((r) => [keyOf(r), r]));
+    if (!state.sel) for (const r of state.startups) reqs.set(keyOf(r), r);
+    const sum = [0, 0, 0, 0];
+    for (const k in logData.counts) if (reqs.has(k)) logData.counts[k].forEach((n, i) => { sum[i] += n; });
+    const rows = logData.rows.filter((l) => reqs.has(l.k));
+    const total = sum.reduce((a, n, i) => a + (!logLevels.size || logLevels.has(i) ? n : 0), 0);
+    const shown = rows.slice(0, MAX_LOG_ROWS);
+
+    const lv = $('logLevels');
+    lv.textContent = '';
+    LEVELS.forEach((name, i) => {
+      const b = lv.appendChild(el('button', 'btn lv-btn ' + name + (logLevels.has(i) ? ' on' : '')));
+      b.appendChild(el('span', null, name));
+      b.appendChild(el('b', null, sum[i].toLocaleString()));
+      b.title = i18n('Show only these levels');
+      b.setAttribute('aria-pressed', logLevels.has(i));
+      b.addEventListener('click', () => {
+        if (logLevels.has(i)) logLevels.delete(i); else logLevels.add(i);
+        loadLogs();
+      });
+    });
+    $('listTitle').textContent = i18n('{n} log lines', { n: total.toLocaleString() })
+      + (shown.length < total ? ' ' + i18n('(newest {n})', { n: shown.length.toLocaleString() }) : '');
+
+    const box = document.querySelector('.list-scroll'), top = box.scrollTop, table = $('list');
+    table.textContent = '';
+    state.listRows = null;
+    const showWas = state.was === ALL, terms = logTerms();
+    const cols = ['Time'].concat(showWas ? ['WAS'] : [], ['Level', 'Class', 'Message', 'Request']);
+    const head = table.appendChild(el('thead')).appendChild(el('tr'));
+    cols.forEach((c) => head.appendChild(el('th', null, i18n(c))));
+    const body = table.appendChild(el('tbody'));
+    for (const l of shown) {
+      const r = reqs.get(l.k);
+      const tr = body.appendChild(el('tr', 'log-row'));
+      const time = tr.appendChild(el('td', 'log-t', fmtDateTime(l.t) + '.' + String(l.t % 1000).padStart(3, '0')));
+      time.title = new Date(l.t).toLocaleString();
+      if (showWas) {
+        const td = tr.appendChild(el('td'));
+        td.appendChild(el('span', 'wdot')).style.background = state.colors[r.w] || OK;
+        td.appendChild(document.createTextNode(wasName(r.w)));
+      }
+      tr.appendChild(el('td')).appendChild(el('span', 'lv ' + (l.lv || ''), l.lv || ''));
+      const lg = tr.appendChild(el('td', 'log-c'));
+      const name = lg.appendChild(el('button', 'as-link'));
+      markText(name, (l.lg || '').split('.').pop(), terms);
+      name.title = (l.lg || '') + ' · ' + i18n('Click to search only this class');
+      name.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const q = $('logQ'), add = (l.lg || '').trim();
+        if (!q.value.toLowerCase().includes(add.toLowerCase())) q.value = (q.value.trim() + ' ' + add).trim();
+        loadLogs();
+      });
+      const msg = tr.appendChild(el('td', 'url log-m'));
+      const one = (l.msg || '').replace(/\s+/g, ' ').trim();
+      // 찾은 말이 잘려서 안 보이면 그 앞부터 보인다
+      const at = terms.length ? Math.min(...terms.map((t) => one.toLowerCase().indexOf(t.toLowerCase())).filter((i) => i >= 0)) : 0;
+      markText(msg, (at > 90 && isFinite(at) ? '…' + one.slice(at - 40) : one).slice(0, 600), terms);
+      if (l.x) markText(msg.appendChild(el('div', 'log-x')), l.x.replace(/\s+/g, ' ').slice(0, 600), terms);
+      msg.title = (l.msg || '') + (l.x ? '\n' + l.x : '');
+      const req = tr.appendChild(el('td', 'log-r', isStartup(r) ? i18n('Startup') + ' ' + appName(r) : reqLabel(r)));
+      req.title = reqLabel(r);
+      tr.title = i18n('Open the request that wrote this log');
+      tr.addEventListener('click', () => { state.tab = 'log'; openDetail(r, true, l.i); });
+    }
+    if (!shown.length) {
+      const td = body.appendChild(el('tr', 'none')).appendChild(el('td', 'muted pad', i18n(terms.length || logLevels.size
+        ? 'No logs match. Try fewer words, another level or a longer period.'
+        : 'No logs in this period. Logs written while handling requests, batches and startup are kept (Logback, Log4j2).')));
+      td.colSpan = cols.length;
+    }
+    box.scrollTop = top;
+  }
 
   // ---------------------------------------------------------------- 요청 목록
   /** URL별 요약의 묶음 키: WAS 전체 보기면 WAS 도 나눈다. 쿼리 문자열은 뺀다 */
@@ -776,10 +1211,6 @@
     const showWas = state.was === ALL || pinMode;
     $('panel').hidden = false;
     state.listRows = null; // 요약(URL별, SQL별)에서는 앞뒤로 넘기지 않는다
-    $('groupBtn').classList.toggle('on', state.group === 'url');
-    $('sqlGroupBtn').classList.toggle('on', state.group === 'sql');
-    $('sqlGroupBtn').hidden = pinMode; // 고정한 요청은 기간 파일 밖(pinned.jsonl)에 있다
-    if (pinMode && state.group === 'sql') state.group = null;
     if (state.group === 'url') { renderGroups(sort, showWas); return; }
     if (state.group === 'sql') { renderSqlGroups(sort); return; }
     const o = state.only;
@@ -790,11 +1221,11 @@
     const title = $('listTitle');
     title.textContent = '';
     if (o) {
-      const back = title.appendChild(el('button', 'btn back', '← ' + i18n(o.kind === 'url' ? 'By URL' : 'By SQL')));
-      back.addEventListener('click', () => { state.group = o.kind; state.only = null; state.focusSql = null; renderList(); });
+      const back = title.appendChild(el('button', 'btn back', '← ' + i18n(o.kind === 'url' ? 'By URL' : o.kind === 'sql' ? 'By SQL' : 'Problems')));
+      back.addEventListener('click', () => { state.only = null; state.focusSql = null; refreshView(); });
       title.appendChild(document.createTextNode(' '));
     }
-    title.appendChild(document.createTextNode(i18n(pinMode ? '{n} pinned requests' : '{n} requests selected', { n: rows.length.toLocaleString() })
+    title.appendChild(document.createTextNode(i18n(pinMode ? '{n} pinned requests' : '{n} requests', { n: rows.length.toLocaleString() })
       + (errs ? ' · ' + i18n('{n} errors', { n: errs }) : '') + (rows.length > MAX_LIST ? ' ' + i18n('(showing {n})', { n: MAX_LIST }) : '')));
     const table = $('list');
     table.textContent = '';
@@ -832,7 +1263,7 @@
     if (!rows.length) {
       const td = body.appendChild(el('tr', 'none')).appendChild(el('td', 'muted pad', i18n(pinMode
         ? 'No pinned requests. Open a request and press "Pin" to keep it for comparison.'
-        : 'No requests in the selected area.')));
+        : state.sel ? 'No requests in the selected area.' : state.view === 'errors' ? 'No errors in this period.' : 'No requests in this period.')));
       td.colSpan = cols.length;
     }
     markActive();
@@ -891,27 +1322,29 @@
   }
 
   /** 고른 요청의 SQL 을 문장별로 묶어 횟수·평균·최대·총 시간을 본다. 줄을 누르면 그 SQL 을 실행한 요청 목록으로 간다 */
+  let sqlBusy = false;
   let sqlCache = null; // { key, data } : 같은 기간이면 다시 읽지 않는다
   async function renderSqlGroups(sort) {
     const rows = state.rows;
     const title = $('listTitle'), table = $('list');
-    table.textContent = '';
-    if (!rows.length) { title.textContent = i18n('{n} requests', { n: 0 }); return; }
+    if (!rows.length) { table.textContent = ''; title.textContent = i18n('No requests in this period.'); return; }
     let from = Infinity, to = 0;
     for (const r of rows) { if (r.ts < from) from = r.ts; if (r.ts > to) to = r.ts; }
     const key = state.was + '|' + from + '|' + to;
     let data = sqlCache && sqlCache.key === key ? sqlCache.data : null;
     if (!data) {
-      title.textContent = i18n('Loading…');
+      if (!table.rows.length) title.textContent = i18n('Loading…');
+      const began = Date.now();
+      sqlBusy = true;
       try {
         const res = await fetch('/api/sqls?was=' + encodeURIComponent(state.was) + '&from=' + from + '&to=' + to, { cache: 'no-store' });
         if (!res.ok) throw new Error(res.status);
         data = await res.json();
-      } catch (e) { if (state.rows === rows) title.textContent = i18n('Load failed'); return; }
+      } catch (e) { if (state.rows === rows) title.textContent = i18n('Load failed'); return; } finally { sqlBusy = false; readDone(began); }
       sqlCache = { key, data };
       if (state.group !== 'sql' || state.rows !== rows) return; // 그새 바꿨다
-      table.textContent = '';
     }
+    table.textContent = '';
     const keys = new Set(rows.map(keyOf));
     const m = new Map();
     for (const [k, i, n, total, max, err] of data.rows) {
@@ -966,8 +1399,9 @@
 
   // ---------------------------------------------------------------- 상세
   /** keepTab: 앞뒤로 넘길 때는 보던 탭을 그대로 둔다 */
-  async function openDetail(r, keepTab) {
+  async function openDetail(r, keepTab, logIndex) {
     state.detailKey = keyOf(r);
+    state.focusLog = logIndex == null ? null : logIndex;
     if (!keepTab) state.tab = null;
     const box = $('detail');
     if ($('pop').hidden) {
@@ -995,6 +1429,7 @@
     const sqls = sqlsOf(d), logs = d.log || [];
     const startup = isStartup(r);
     const flow = d.flow || [], https = d.http || [];
+    const found = startup || !full.d ? [] : problemKinds(r);
 
     const head = box.appendChild(el('div', 'd-head'));
     const left = head.appendChild(el('div', 'd-main'));
@@ -1043,6 +1478,11 @@
       ...(r.hc ? [['http', 'HTTP (' + r.hc + ')', () => renderHttp(body, https, d, r)]] : []),
       ['log', i18n('Logs') + ' (' + (r.lc || 0) + ')', () => renderLogs(body, logs, d)],
       ['err', i18n('Error'), () => renderError(body, d.err)],
+      ...(found.length ? [['guide', i18n('How to fix') + ' (' + found.length + ')', () => found.forEach((k) => {
+        const box = body.appendChild(el('div', 'p-section'));
+        box.appendChild(el('b', 'p-kind ' + PROBLEM_CLS[k], i18n(PROBLEM[k])));
+        renderGuide(box, k, r, d);
+      })]] : []),
     ];
     const bySql = sqls.some(sqlHit) && (state.focusSql != null || !r.u.toLowerCase().includes(state.sqlQ)); // SQL 로 찾은 요청이면 SQL 탭부터
     const auto = startup ? 'startup' : bySql ? 'sql' : flow.length ? 'flow' : d.err ? 'err' : sqls.length ? 'sql' : logs.length ? 'log' : 'sql';
@@ -1057,11 +1497,16 @@
     for (const [id, label] of defs) {
       const b = tabs.appendChild(el('button', null, label));
       if (id === 'err' && !d.err) b.disabled = true;
+      if (id === 'guide') b.className = 'guide-tab';
       b.addEventListener('click', () => choose(id));
       buttons[id] = b;
     }
     if (side) renderSide(side, { r, d, flow, sqls, https, code, choose, buttons });
     show(state.tab && buttons[state.tab] && !buttons[state.tab].disabled ? state.tab : auto);
+    if (state.focusLog != null) {
+      const line = body.querySelector('.logs tr.focus');
+      if (line) line.scrollIntoView({ block: 'center' });
+    }
   }
 
   /** 상세 왼쪽: 앱 코드·SQL·외부 호출이 차지한 비율과 가장 느린 곳 */
@@ -1111,7 +1556,9 @@
       const list = await (await fetch('/api/pinned?was=*', { cache: 'no-store' })).json();
       state.pins = new Map(list.map((r) => [keyOf(r), r]));
     } catch (e) { /* 다음에 다시 */ }
-    $('pinnedBtn').textContent = i18n('Pinned') + ' (' + state.pins.size + ')';
+    $('navPinned').hidden = !state.pins.size;
+    $('navPinned').textContent = state.pins.size.toLocaleString();
+    if (state.view === 'pinned') refreshView();
   }
 
   function post(path, params) {
@@ -1141,16 +1588,6 @@
   const openMethod = (c, m) => openInIde({ kind: 'method', c, m }, c.split('.').pop() + '.' + m);
   const openLine = (c, m, line) => openInIde({ kind: 'line', c, m, line }, c.split('.').pop() + ':' + line);
 
-  function showPinned() {
-    pause();
-    state.sel = null;
-    state.listMode = 'pinned';
-    state.only = null;
-    state.rows = [...state.pins.values()];
-    state.detailKey = null;
-    renderList();
-  }
-
   function renderActions(head, r) {
     const bar = head.appendChild(el('div', 'd-actions'));
     if (isStartup(r)) { renderStartupActions(bar, r); return; }
@@ -1164,7 +1601,6 @@
       await loadPins();
       pin.className = 'btn' + (on ? ' on' : '');
       pin.textContent = '📌 ' + i18n(on ? 'Pinned' : 'Pin');
-      if (state.listMode === 'pinned') { state.rows = [...state.pins.values()]; renderList(); }
     });
     const prev = bar.appendChild(el('button', 'btn', i18n('Compare with previous')));
     prev.title = i18n('Compare with the previous {r}', { r: reqLabel(r) });
@@ -2016,29 +2452,108 @@
     const sel = bar.appendChild(el('select', 'su-list'));
     sel.title = i18n('Recent startups');
     for (const x of all) {
-      const o = sel.appendChild(el('option', null, fmtDateTime(x.ts) + ' · ' + fmtMs(startupMs(x)) + ' · ' + x.u.split('.').pop() + (x.e ? ' · ' + i18n('Failed') : '')));
+      const o = sel.appendChild(el('option', null, wasName(x.w) + ' · ' + fmtDateTime(x.ts) + ' · ' + fmtMs(startupMs(x)) + ' · ' + appName(x) + (x.e ? ' · ' + i18n('Failed') : '')));
       o.value = keyOf(x);
       o.selected = keyOf(x) === keyOf(r);
     }
     sel.addEventListener('change', () => openDetail(all.find((x) => keyOf(x) === sel.value)));
   }
 
-  /** 통계 줄의 기동 시간. 누르면 상세를 연다 */
+  const appName = (r) => r.u.split('.').pop();
+  let startingIds = '';
   async function loadStartups() {
     const was = state.was;
     if (!was) return;
     let list;
     try { list = await (await fetch('/api/startups?was=' + encodeURIComponent(was), { cache: 'no-store' })).json(); } catch (e) { return; }
     if (was !== state.was || !Array.isArray(list)) return;
+    const changed = list.length !== state.startups.length;
     state.startups = list;
-    // 앱을 여러 개 띄우는 WAS 는 가장 최근 실행에서 제일 오래 걸린 앱을 보인다
-    const last = list.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
-    const run = last && list.filter((x) => x.w === last.w && x.id.split('-')[0] === last.id.split('-')[0]);
-    state.startup = run && run.reduce((a, b) => (b.ms > a.ms ? b : a));
-    $('startupTile').hidden = !state.startup;
-    if (state.startup) {
-      $('stStartup').textContent = fmtMs(startupMs(state.startup));
-      $('stStartup').classList.toggle('err', !!state.startup.e);
+    state.startupsOf = was;
+    const starting = startingList(), n = starting.length, ids = starting.map((w) => w.id + w.pid).join();
+    $('navStartup').hidden = !n;
+    $('navStartup').textContent = i18n('starting');
+    if (state.view === 'startup' && (changed || ids !== startingIds)) refreshView();
+    startingIds = ids;
+  }
+
+  /**
+   * 아직 뜨는 중인 WAS. 기동 기록은 다 뜬 뒤에 남으므로 "실행 중인데 이번 실행의 기동 기록도 요청도 없음"으로 본다.
+   * 기동을 기록하지 않는 예전 에이전트로 띄운 WAS 가 계속 남지 않게 30분까지만
+   */
+  const STARTING_MAX = 30 * 60000;
+  function startingList() {
+    if (state.startupsOf !== state.was) return [];
+    const mine = (r, w) => r.w === w.id && r.id.startsWith(w.pid + '-') && r.ts >= w.startedAt - 60000;
+    return state.wasList.filter((w) => w.running && w.startedAt && (state.was === ALL || w.id === state.was)
+      && Date.now() - w.startedAt < STARTING_MAX
+      && !state.startups.some((r) => mine(r, w)) && !state.points.some((r) => mine(r, w)));
+  }
+
+  /** 기동 탭: 위에 WAS 마다 마지막 기동, 아래에 지난 기동 전부 */
+  function renderStartupView() {
+    const all = [...state.startups].sort((a, b) => b.ts - a.ts);
+    const box = $('startups'), table = $('list');
+    box.textContent = '';
+    table.textContent = '';
+    state.listRows = null;
+    const starting = startingList();
+    $('listTitle').textContent = i18n('{n} startups', { n: all.length.toLocaleString() });
+    const dot = (parent, w) => { parent.appendChild(el('span', 'wdot')).style.background = state.colors[w] || OK; };
+    for (const w of starting) {
+      const c = box.appendChild(el('div', 'su-card starting'));
+      const h = c.appendChild(el('div', 'su-was'));
+      dot(h, w.id);
+      h.appendChild(el('span', null, w.name));
+      const t = c.appendChild(el('b', 'su-elapsed', fmtMs(Date.now() - w.startedAt)));
+      t.dataset.since = w.startedAt;
+      c.appendChild(el('span', 'muted', i18n('Starting… The details appear when it has started.')));
+    }
+    const seen = new Set(starting.map((w) => w.id));
+    for (const r of all) {
+      if (seen.has(r.w)) continue;
+      seen.add(r.w);
+      // 앱을 여러 개 띄우는 WAS 는 그 실행에서 제일 오래 걸린 앱
+      const run = all.filter((x) => x.w === r.w && x.id.split('-')[0] === r.id.split('-')[0]);
+      const top = run.reduce((a, b) => (b.ms > a.ms ? b : a));
+      const prev = all.find((x) => x.w === top.w && x.u === top.u && x.ts < top.ts && !x.e);
+      const c = box.appendChild(el('button', 'su-card' + (top.e ? ' err' : '')));
+      const h = c.appendChild(el('div', 'su-was'));
+      dot(h, r.w);
+      h.appendChild(el('span', null, wasName(r.w)));
+      if (top.e) h.appendChild(el('span', 'badge err', i18n('Failed')));
+      c.appendChild(el('b', null, fmtMs(startupMs(top))));
+      const diff = prev && !top.e ? startupMs(top) - startupMs(prev) : 0;
+      const big = prev && Math.abs(diff) >= Math.max(500, startupMs(prev) * 0.05);
+      const sub = c.appendChild(el('span', 'muted', fmtDateTime(top.ts)));
+      if (big) sub.appendChild(el('span', diff > 0 ? 'chg worse' : 'chg better', ' ' + i18n(diff > 0 ? '{t} slower than before' : '{t} faster than before', { t: fmtMs(Math.abs(diff)) })));
+      c.title = i18n('See what took time while the application started');
+      c.addEventListener('click', () => openDetail(top));
+    }
+    box.hidden = !box.children.length;
+    if (!all.length) {
+      if (starting.length) return;
+      table.appendChild(el('tbody')).appendChild(el('tr', 'none')).appendChild(el('td', 'muted pad',
+        i18n('No startup recorded yet. Start Tomcat or Spring Boot from IntelliJ (Run or Debug) and it appears here when it has started.')));
+      return;
+    }
+    const cols = ['Time', 'WAS', 'Application', 'Duration', 'Beans', 'SQL', 'Result'];
+    const head = table.appendChild(el('thead')).appendChild(el('tr'));
+    cols.forEach((c) => head.appendChild(el('th', null, i18n(c))));
+    const body = table.appendChild(el('tbody'));
+    for (const r of all.slice(0, MAX_LIST)) {
+      const tr = body.appendChild(el('tr', r.e ? 'err' : ''));
+      tr.appendChild(el('td', null, fmtDateTime(r.ts)));
+      const td = tr.appendChild(el('td'));
+      dot(td, r.w);
+      td.appendChild(document.createTextNode(wasName(r.w)));
+      const u = tr.appendChild(el('td', 'url', r.u));
+      u.title = r.u;
+      tr.appendChild(el('td', 'num', fmtMs(startupMs(r))));
+      tr.appendChild(el('td', 'num', (r.beans || 0).toLocaleString()));
+      tr.appendChild(el('td', 'num', r.sc ? r.sc + ' · ' + fmtMs(r.st) : ''));
+      tr.appendChild(el('td', r.e ? 'st' : '', i18n(r.e ? 'Failed' : 'Started')));
+      tr.addEventListener('click', () => openDetail(r));
     }
   }
 
@@ -2102,14 +2617,15 @@
     if (!logs.length) { body.appendChild(el('div', 'muted', i18n('No logs from this request thread.'))); return; }
     if (d.logDrop) body.appendChild(el('div', 'banner', i18n('{n} more log lines were counted but not stored (limit 1000).', { n: d.logDrop })));
     const t = body.appendChild(el('table', 'logs'));
-    for (const l of logs) {
-      const tr = t.appendChild(el('tr'));
+    const marks = state.focusLog == null ? [] : logTerms();
+    for (const [i, l] of logs.entries()) {
+      const tr = t.appendChild(el('tr', i === state.focusLog ? 'focus' : ''));
       tr.appendChild(el('td', 'off', '+' + fmtMs(l.o)));
       tr.appendChild(el('td')).appendChild(el('span', 'lv ' + (l.lv || ''), l.lv || ''));
       const lg = tr.appendChild(el('td', 'lg', shortLogger(l.lg)));
       lg.title = l.lg || '';
-      const msg = tr.appendChild(el('td', 'msg', l.msg || ''));
-      if (l.x) msg.appendChild(el('div', 'x', l.x));
+      const msg = markText(tr.appendChild(el('td', 'msg')), l.msg || '', marks);
+      if (l.x) markText(msg.appendChild(el('div', 'x')), l.x, marks);
     }
   }
 
@@ -2151,6 +2667,10 @@
   // ---------------------------------------------------------------- 형식
   function fmtMs(v) {
     if (v == null) return '-';
+    if (v >= 60000) {
+      const sec = Math.round(v / 1000), m = Math.floor(sec / 60), rest = sec % 60;
+      return i18n(rest ? '{m}m {s}s' : '{m}m', { m, s: rest });
+    }
     if (v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' s';
     return (v >= 10 ? Math.round(v) : v.toFixed(1)) + ' ms';
   }
@@ -2247,11 +2767,7 @@
   };
   function refilter() {
     updateStats();
-    if (state.sel && state.layout) {
-      const yMax = state.layout.yMax;
-      state.rows = visible().filter((r) => inSel(r, yMax));
-      renderList();
-    }
+    if (state.sel || state.view !== 'live') refreshView();
   }
   $('was').addEventListener('change', (e) => connect(e.target.value));
   const savedY = localStorage.getItem('apm.yMax');
@@ -2266,6 +2782,7 @@
     e.stopPropagation();
     const p = $('urlPanel');
     p.hidden = !p.hidden;
+    $('viewPanel').hidden = true;
     if (!p.hidden) {
       // 화면 오른쪽 끝을 넘지 않게 버튼 오른쪽에 맞춘다
       const r = $('urlBtn').getBoundingClientRect();
@@ -2275,7 +2792,7 @@
     }
   });
   $('urlPanel').addEventListener('click', (e) => e.stopPropagation());
-  document.addEventListener('click', () => { $('urlPanel').hidden = true; });
+  document.addEventListener('click', () => { $('urlPanel').hidden = true; $('viewPanel').hidden = true; });
   $('urlFind').addEventListener('input', renderUrlPanel);
   $('urlHideText').addEventListener('click', () => {
     const f = $('urlFind').value.trim();
@@ -2292,9 +2809,9 @@
     const redraw = () => { state.drawSig = ''; draw(); };
     if (mq.addEventListener) mq.addEventListener('change', redraw); else if (mq.addListener) mq.addListener(redraw);
   }
-  const toggleGroup = (g) => { state.group = state.group === g ? null : g; state.only = null; state.focusSql = null; renderList(); };
-  $('groupBtn').addEventListener('click', () => toggleGroup('url'));
-  $('sqlGroupBtn').addEventListener('click', () => toggleGroup('sql'));
+  document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('selChip').addEventListener('click', () => (isLive() ? resume() : closePanel()));
+  $('logQ').addEventListener('input', () => { clearTimeout(logTimer); logTimer = setTimeout(loadLogs, 250); });
   $('liveBtn').addEventListener('click', backToLive);
   $('fitBtn').addEventListener('click', () => {
     state.fit = !state.fit;
@@ -2318,7 +2835,7 @@
   window.addEventListener('keydown', (e) => {
     const open = !$('pop').hidden;
     if (e.key === 'Escape') {
-      if (open) closeDetail(); else if (isLive()) resume(); else closePanel();
+      if (open) closeDetail(); else if (state.sel || state.view === 'live') { if (isLive()) resume(); else closePanel(); }
     } else if (open && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey
         && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) {
       moveDetail(e.key === 'ArrowLeft' ? -1 : 1);
@@ -2331,32 +2848,24 @@
   $('period').addEventListener('change', periodChanged);
   $('date').addEventListener('change', () => { if (state.was) connect(state.was); });
   $('reload').addEventListener('click', () => { if (state.was) connect(state.was); });
-  $('pinnedBtn').addEventListener('click', showPinned);
   setInterval(draw, 200);
   setInterval(updateStats, 1000);
   setInterval(loadWas, 5000);
   setInterval(loadStartups, 3000);
-  $('startupTile').addEventListener('click', () => {
-    if (!state.startup) return;
-    pause();
-    openDetail(state.startup);
+  setInterval(tickView, 1000);
+  $('theme').value = isTheme(localStorage.getItem('apm.theme')) ? localStorage.getItem('apm.theme') : 'auto';
+  $('theme').addEventListener('change', (e) => { localStorage.setItem('apm.theme', e.target.value); redrawTheme(); });
+  // 보기 설정. 점이 가려지거나 잘리는 설정이 켜져 있으면 버튼에 표시한다
+  const markView = () => $('viewBtn').classList.toggle('on', $('yMax').value !== 'auto' || !$('showBatch').checked);
+  ['yMax', 'showBatch'].forEach((id) => $(id).addEventListener('change', markView));
+  markView();
+  $('viewBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const p = $('viewPanel');
+    p.hidden = !p.hidden;
+    $('urlPanel').hidden = true;
   });
-  // 누를 때마다 자동 → 라이트 → 다크
-  const THEMES = { auto: ['◐', 'Auto'], light: ['☀', 'Light'], dark: ['☾', 'Dark'] };
-  const pickedTheme = () => (isTheme(localStorage.getItem('apm.theme')) ? localStorage.getItem('apm.theme') : 'auto');
-  function labelTheme() {
-    const [icon, name] = THEMES[pickedTheme()];
-    $('theme').textContent = icon;
-    $('theme').title = i18n('Theme') + ': ' + i18n(name) + ' · ' + i18n('Click to change. Auto follows the IDE or the operating system.');
-    $('theme').setAttribute('aria-label', i18n('Theme') + ': ' + i18n(name));
-  }
-  $('theme').addEventListener('click', () => {
-    const all = Object.keys(THEMES), next = all[(all.indexOf(pickedTheme()) + 1) % all.length];
-    localStorage.setItem('apm.theme', next);
-    redrawTheme();
-    labelTheme();
-    toast(i18n('Theme') + ': ' + i18n(THEMES[next][1]));
-  });
+  $('viewPanel').addEventListener('click', (e) => e.stopPropagation());
   $('lang').addEventListener('change', (e) => {
     localStorage.setItem('apm.lang', e.target.value);
     location.reload();
@@ -2371,7 +2880,6 @@
     }
     $('lang').value = lang;
     translateDom();
-    labelTheme();
     setPopMax(localStorage.getItem('apm.popMax') === '1');
     applyLayout();
     updateStats();
