@@ -8,6 +8,13 @@
     the way you always do, and see every request with its response time, SQL, outgoing HTTP calls, logs, errors and method flow.
     No VM options to type, no server to install, no account. Everything stays on your PC.</p>
 
+    <h3>New in 0.9.3</h3>
+    <ul>
+      <li><b>Problems and how to fix them</b>: errors, N+1, slow SQL and slow calls are found for you, with the cause and what to try.</li>
+      <li><b>Log search</b>: find log lines across all requests by words and level.</li>
+      <li><b>Easier to use</b>: every feature has its own tab, and the options are together in View settings.</li>
+    </ul>
+
     <h3>Getting started</h3>
     <ol>
       <li>Install the plugin.</li>
@@ -139,6 +146,13 @@
     <h2>한국어</h2>
     <p><b>BackendLab APM</b>은 Java 웹 개발용 로컬 APM입니다. 평소처럼 IntelliJ IDEA에서 Tomcat이나 Spring Boot를 실행하면
     요청마다 응답시간, SQL, 외부 HTTP 호출, 로그, 에러, 메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 모든 데이터는 내 PC에만 남습니다.</p>
+
+    <h3>0.9.3에서 달라진 점</h3>
+    <ul>
+      <li><b>문제점과 해결 가이드</b>: 에러, N+1, 느린 SQL, 느린 호출을 찾아 원인과 해볼 일을 알려줍니다.</li>
+      <li><b>로그 검색</b>: 모든 요청의 로그를 단어와 레벨로 찾습니다.</li>
+      <li><b>쉬워진 화면</b>: 기능마다 탭이 생겼고, 옵션은 보기 설정에 모았습니다.</li>
+    </ul>
 
     <h3>시작하기</h3>
     <ol>

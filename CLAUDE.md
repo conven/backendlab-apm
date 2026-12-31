@@ -171,6 +171,7 @@ sample/   테스트용 샘플 앱 (WAR + Spring Boot)
 ## Git
 
 - 저장소: `conven/backendlab-apm`. JSP Syntax Highlighter와 같은 방식으로 공개하고 MIT 라이선스(저작권 BackendLab)로 한다. Vendor는 `BackendLab`(이메일·홈페이지), 설명 끝에 GitHub 소스·이슈 링크. README는 영어 먼저, 아래에 한국어
+- 새 버전을 올릴 때 README, 마켓 설명(`plugin.xml`), 홈페이지 위쪽의 "달라진 점"을 그 버전 내용으로 바꾼다
 - 마켓용 스크린샷은 `docs/images`(영어 화면, `sample/boot` 데이터)를 쓴다
 - `main`은 항상 설치 가능한 상태로 두고, 단계마다 `feature/1-chart`처럼 브랜치를 만든다.
 - 단계가 끝나면 `main`에 합치고 `v0.1.0`부터 태그를 단다.

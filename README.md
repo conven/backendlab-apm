@@ -10,6 +10,12 @@ No VM options to type, no server to install, no account. Records stay on your PC
 
 ![Response time distribution](docs/images/overview.png)
 
+## New in 0.9.3
+
+- **Problems and how to fix them**: errors, N+1, slow SQL and slow calls are found for you, with the cause and what to try
+- **Log search**: find log lines across all requests by words and level
+- **Easier to use**: every feature has its own tab, and the options are together in View settings
+
 ## Screenshots
 
 **Problems and how to fix them** — errors, N+1 and slow spots are found for you, with the evidence and what to try. Built-in rules, no AI service
@@ -134,6 +140,12 @@ This project is licensed under the [MIT License](LICENSE).
 ### 인텔리제이(IntelliJ)에서 쓰는 로컬 개발용 APM
 
 평소처럼 IntelliJ에서 Tomcat이나 Spring Boot를 실행하면, 요청마다 응답시간·SQL·로그·에러·메서드 흐름을 볼 수 있습니다. VM 옵션 입력, 서버 설치, 계정이 필요 없고 기록은 내 PC(`~/.backendlab-apm`)에만 남습니다.
+
+### 0.9.3에서 달라진 점
+
+- **문제점과 해결 가이드**: 에러, N+1, 느린 SQL, 느린 호출을 찾아 원인과 해볼 일을 알려줍니다
+- **로그 검색**: 모든 요청의 로그를 단어와 레벨로 찾습니다
+- **쉬워진 화면**: 기능마다 탭이 생겼고, 옵션은 보기 설정에 모았습니다
 
 ### 지원 기능
 
