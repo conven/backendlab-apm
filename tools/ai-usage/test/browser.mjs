@@ -78,6 +78,14 @@ await step('드래그하면 합계와 공통 원인이 보인다', async () => {
 await step('비효율 단추를 누르면 해당 요청만 강조된다', async () => {
   await page.click('.topb[data-rule=ctx]'); assert.equal(await rows(), 5); await page.click('.topb[data-rule=ctx]'); assert.equal(await rows(), TOTAL.requests);
 });
+await step('쉬었다 온 요청: 새 세션 제안', async () => {
+  assert.match(await text('#backBtn'), /2건 중 1건은 새 세션이 나았을[\s\S]*\$1\.49/); await page.click('#backBtn'); assert.equal(await rows(), 2);
+  // 1시간 캐시: (100000 + 50000×8) / (8×0.8 - 0.2) = 80645.2, 5분 캐시: 92106
+  const g = await text('#side'); assert.match(g, /1시간 캐시: 앞 대화가 약 8\.1만/); assert.match(g, /5분 캐시: 앞 대화가 약 9\.2만/);
+  await page.locator('#list tbody tr', { hasText: '아까 하던' }).click(); const s = await text('.find.back'); assert.match(s, /새 세션이 나았을/); assert.match(s, /\$2\.05/); assert.match(s, /\$0\.560/); await shot('test-back');
+  await page.locator('#list tbody tr', { hasText: '이어서 하자' }).click(); assert.equal(await page.locator('.find.back').getAttribute('data-say'), 'keep');
+  await clearDrag(); if (await page.locator('#clearSel').isVisible()) await page.click('#clearSel'); assert.equal(await rows(), TOTAL.requests);
+});
 await step('프로젝트와 기간 필터가 모든 숫자를 바꾼다', async () => {
   await page.selectOption('#proj', 'shop-batch'); assert.equal(await rows(), 2); assert.equal(await text('#kTotal'), '$0.409'); assert.equal(await text('#kOut'), '$0'); assert.equal(await text('#kSaved'), '$0.149');
   await page.selectOption('#proj', ''); await page.selectOption('#period', 'today'); assert.equal(await rows(), 0); assert.equal(await text('#kTotal'), '$0'); assert.ok(await page.locator('#empty').isVisible());
@@ -111,6 +119,7 @@ await step('폴더를 끌어다 놓아 더할 수 있다', async () => { await d
 await step('처음 화면에 끌어다 놓아도 열린다', async () => { await page.click('#reset'); await dropFolder(join(home, 'user')); await page.waitForSelector('#app:visible'); assert.equal(await rows(), TOTAL.requests); });
 await step('예시 데이터와 라이트/다크', async () => {
   await page.click('#reset'); await page.click('#sample'); await page.waitForSelector('#sampleNote:visible'); assert.ok(await rows() > 60); await shot('2-overview');
+  await page.click('#backBtn'); await shot('2b-back'); await page.locator('#list tbody tr', { hasText: '회의 끝' }).click(); assert.equal(await page.locator('.find.back').getAttribute('data-say'), 'new'); await shot('2c-back-detail'); await page.click('#clearSel');
   await page.selectOption('#sort', 'saved'); await page.locator('#list tbody tr').first().click(); await shot('3-detail');
   await page.keyboard.press('Escape'); const b = await page.locator('#cv').boundingBox();
   await page.mouse.move(b.x + 350, b.y + 40); await page.mouse.down(); await page.mouse.move(b.x + 440, b.y + 240, { steps: 6 }); await page.mouse.up(); assert.ok(await rows() > 0); await shot('4-drag');

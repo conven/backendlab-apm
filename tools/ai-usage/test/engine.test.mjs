@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build } from './fixtures.mjs';
-import { REQUESTS, OUTSIDE, TOTAL } from './expected.mjs';
+import { REQUESTS, OUTSIDE, TOTAL, BACK } from './expected.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const AiUsage = new Function(html.match(/<script id="engine">([\s\S]*?)<\/script>/)[1] + '\nreturn AiUsage;')();
@@ -85,4 +85,29 @@ test('지웠다가 새로 만든 파일은 다시 쓰기로 보지 않는다', a
   const done = (i, type) => base(i + 1, { type: 'user', toolUseResult: { type, structuredPatch: [] }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + i, content: 'ok' }] } });
   const run = async (type) => AiUsage.analyze((await read({ 'p/s.jsonl': [base(0, { type: 'user', message: { role: 'user', content: 'a' } }), write(1), done(1, 'create'), write(3), done(3, type)].join('\n') })).files, AiUsage.PRICES).requests[0].finds.length;
   assert.equal(await run('create'), 0); assert.equal(await run('update'), 1);
+});
+
+test('5분 넘게 쉬었다 온 요청: 이어가기와 새 세션 비교', () => {
+  const got = {};
+  for (const r of result.requests) if (r.back) {
+    const b = r.back, x = { say: b.say, gapSec: b.gap / 1000, base: b.base, again: b.again };
+    got[hms(r.t) + ' ' + r.proj] = b.cold ? { ...x, cont: micro(b.cont), fresh: micro(b.fresh), room: b.room } : x;
+  }
+  assert.deepEqual(got, BACK);
+});
+test('쉬었다 온 비교: 5분 캐시로 20분, 딱 5분, 단가 없음, 권하는 기준 토큰', async () => {
+  const run = async (gapSec, model = 'claude-opus-5-6') => {
+    const at = (i, o) => JSON.stringify({ sessionId: 's', uuid: 'b' + i, cwd: '/x/p', timestamp: new Date(1.77e12 + i * 1000).toISOString(), ...o });
+    const ask = (i, t) => at(i, { type: 'user', message: { role: 'user', content: t } });
+    const ai = (i, w5, read, out) => at(i, { type: 'assistant', message: { id: 'b' + i, model, stop_reason: 'end_turn', content: [], usage: { input_tokens: 0, cache_read_input_tokens: read, cache_creation_input_tokens: w5, output_tokens: out } } });
+    const g = 10 + gapSec;
+    return AiUsage.analyze((await read({ 'p/s.jsonl': [ask(0, 'a'), ai(10, 99000, 0, 1000), ask(g, 'b'), ai(g + 5, 101000, 0, 500), ai(g + 9, 1000, 101000, 100)].join('\n') })).files, AiUsage.PRICES).requests[1];
+  };
+  // 이어감 100000×5 + 100000×0.2 = 520000. 새로 20000+100000+250000 + 50000×0.2 = 380000. (520000-120000)/5.2 = 76923.07
+  // 기준: (100000 + 250000) / (5×0.8 - 0.2) = 92105.2 → 92106
+  const r = await run(1200);
+  assert.deepEqual([r.back.say, micro(r.back.cont), micro(r.back.fresh), r.back.room, r.back.limit, r.back.calls], ['new', 520000, 380000, 76923, 92106, 2]);
+  assert.equal(r.finds.length, 0, '1시간이 안 되면 비효율과 절약액에는 넣지 않는다'); assert.equal(r.saved, 0);
+  assert.equal((await run(300)).back, undefined); assert.ok((await run(301)).back);
+  assert.equal((await run(1200, 'claude-nova-9')).back.say, 'none');
 });

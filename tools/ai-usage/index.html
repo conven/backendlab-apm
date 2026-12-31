@@ -86,6 +86,9 @@ td { padding: 5px 8px; border-bottom: 1px solid var(--line2); white-space: nowra
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 td.p { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #list tbody tr { cursor: pointer; } #list tbody tr:hover td { background: var(--hover); } #list tbody tr.on td { background: var(--sel); }
+.backb { display: block; width: 100%; margin-top: 8px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text2); padding: 6px 10px; }
+.backb:hover { background: var(--hover); } .backb[aria-pressed=true] { border-color: var(--bad); }
+.backb[hidden] { display: none; } .find.back { border-color: var(--line); border-left-color: var(--re); } .find.back .nums { margin: 6px 0; }
 .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--text2); margin-right: 4px; }
 .tag.warn { background: var(--warn-bg); color: var(--warn-text); }
 .side { position: sticky; top: 58px; max-height: calc(100vh - 70px); overflow: auto; }
@@ -155,7 +158,7 @@ td.p { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
     <div id="sampleNote" class="note" hidden>예시 데이터입니다. 실제 사용 기록이 아닙니다.</div>
     <div class="top">
       <div class="card"><div class="kpis" id="kpis"></div><div id="kpiNote" class="small muted" style="margin-top:6px"></div></div>
-      <div class="card"><h2>가장 큰 비효율 <span class="muted small">누르면 해당 점만 강조합니다. 금액은 추정입니다</span></h2><div class="tops" id="tops"></div></div>
+      <div class="card"><h2>가장 큰 비효율 <span class="muted small">누르면 해당 점만 강조합니다. 금액은 추정입니다</span></h2><div class="tops" id="tops"></div><button class="backb small" id="backBtn" hidden></button></div>
     </div>
     <div class="grid">
       <div>
@@ -197,6 +200,8 @@ const AiUsage = (() => {
     keepTokens: 50000,      // 정리(/compact) 뒤에 남는 맥락(가정)
     summaryTokens: 5000,    // 정리할 때 쓰는 요약 길이(가정)
     asciiPerToken: 3.5,     // 글자 수로 토큰 추정: 영문·기호 3.5자, 그 밖(한글 등) 1자를 1토큰으로
+    backMs: 300000,         // 쉬었다 온 요청 비교: 이만큼 넘게 쉬었으면 이어가기와 새 세션을 비교한다
+    backGain: 0.2,          // 새 세션이 이 비율 이상 싸야 권한다. 비슷하면 맥락을 지키는 쪽
     webSearch: 0.01,        // 웹 검색 1번 $ (1,000번에 $10)
   };
   // ---------------------------------------------------------------- 단가 ($ / 100만 토큰)
@@ -449,6 +454,11 @@ const AiUsage = (() => {
     for (const k of ['r', 'w1', 'w5', 'i']) { const n = Math.min(b, at + u[k]) - Math.max(a, at); if (n > 0) c += n * q[k]; at += u[k]; }
     return c;
   }
+  /** 캐시가 식었을 때 앞 대화가 몇 토큰부터 새 세션이 나은지(호출 1번 기준). w: 캐시 쓰기 단가. 없으면 null */
+  function backLimit(q, w) {
+    const per = w * (1 - LIMITS.backGain) - q.r;
+    return per > 0 ? Math.max(LIMITS.rewarmTokens, Math.ceil((LIMITS.summaryTokens * q.o + LIMITS.keepTokens * w) / per)) : null;
+  }
   const sizeOf = (u) => u.r + u.w1 + u.w5 + u.i;
 
   function analyze(files, prices) {
@@ -498,7 +508,7 @@ const AiUsage = (() => {
         }
         if (u.x) continue;
         if (first) { info.P = q; info.left = u.o; }
-        if (st.onPass) st.onPass(u, q, size, fresh, first);
+        if (st.onPass) { seg.lastModel = m; st.onPass(u, q, size, fresh, first); }
         // 규칙 4: 큰 도구 결과가 차지한 자리의 값. 실제로 늘어난 입력을 넘지 않는다
         if (first && st.pend.length) {
           let room = Math.max(0, size - st.last), at = size;
@@ -548,8 +558,16 @@ const AiUsage = (() => {
       const st = newState();
       let seg = null, lastEnd = 0, squeezed = false, idleTurn = false, tidy = null; // tidy: "정리했다면" 을 가정한 시점 {size, debt}
       let cur = null; // 새로 만든 요청의 규칙 1·2 계산
+      /** 그대로 이어간 값(cont)과 새 세션이었을 값(fresh)을 비교해 권한다. 비교용이라 절약액에는 넣지 않는다 */
+      const judge = ({ q, w, fix, ...b }) => {
+        if (!b.ok) return { ...b, say: 'none' };
+        const say = !b.cold ? 'warm' : b.cont - b.fresh >= b.cont * LIMITS.backGain && b.cont > b.fresh ? 'new' : 'keep';
+        // 새 세션이 다시 읽어도 되는 양: 메모 값(fix)을 뺀 나머지를 첫 쓰기 + 나머지 호출의 읽기로 나눈다
+        return { ...b, say, room: Math.max(0, Math.floor((b.cont - fix) / (w + q.r * (b.calls - 1)))), limit: backLimit(q, w) };
+      };
       const finish = () => {
         if (!cur) return;
+        if (cur.back) cur.seg.back = judge(cur.back);
         const { seg: s, ctx, idle } = cur, pay = (g) => { const v = Math.max(0, g - tidy.debt); tidy.debt = Math.max(0, tidy.debt - g); return v; };
         if (idle) { idle.debt = tidy.debt; idle.gross = idle.cost; idle.cost = pay(idle.cost); s.finds.push(idle); }
         if (ctx) { ctx.debt = tidy.debt; ctx.gross = ctx.cost; ctx.cost = pay(ctx.cost); s.finds.push(ctx); }
@@ -558,13 +576,17 @@ const AiUsage = (() => {
       st.onPass = (u, q, size, fresh, first) => {
         if (fresh && seg && !seg.started) {
           seg.started = true;
-          cur = { seg, ctx: null, idle: null };
+          cur = { seg, ctx: null, idle: null, back: null };
           if (seg.kind === 'p' && lastEnd) {
             const base = st.base, again = Math.max(0, Math.min(base, u.r + u.w1 + u.w5) - u.r), gap = seg.t - lastEnd;
             const cost = () => { // 정리 비용: 앞 대화를 캐시에서 한 번 읽고, 요약을 쓰고, 남은 맥락을 캐시에 새로 쓴다
               if (!q) return 0;
               return base * q.r + LIMITS.summaryTokens * q.o + Math.min(LIMITS.keepTokens, base) * (u.w1 ? q.w1 : q.w5);
             };
+            if (gap > LIMITS.backMs && !squeezed) {
+              const w = q && (u.w1 ? q.w1 : q.w5), fix = q ? base * q.r + LIMITS.summaryTokens * q.o : 0; // fix: 쉬기 전에 인계 메모를 받아 둔 값
+              cur.back = { gap, base, again, hour: u.w1 > 0, cold: again >= LIMITS.rewarmTokens, cont: 0, fresh: cost(), calls: 0, ok: !!q, q, w, fix, model: seg.lastModel };
+            }
             if (gap > LIMITS.idleMs && !squeezed && again >= LIMITS.rewarmTokens) {
               tidy = { size: base, debt: cost(), full: cost() };
               cur.idle = { rule: 'idle', gap, tok: again, cost: q ? rangeCost(u, q, u.r, Math.min(base, u.r + u.w1 + u.w5)) : 0, ok: !!q };
@@ -575,6 +597,12 @@ const AiUsage = (() => {
               cur.ctx = { rule: 'ctx', tok: base, extra: Math.min(tidy.size, base) - LIMITS.keepTokens, cost: 0, calls: 0, ok: true };
             }
           }
+        }
+        if (fresh && cur && cur.back) {
+          const b = cur.back;
+          if (!q) b.ok = false;
+          else { b.cont += rangeCost(u, q, 0, st.base); if (b.calls) b.fresh += Math.min(LIMITS.keepTokens, st.base) * q.r; }
+          b.calls++;
         }
         if (tidy && size < tidy.size) tidyGone = true;
         if (fresh && cur && cur.ctx) {
@@ -672,7 +700,7 @@ const AiUsage = (() => {
       let left = s.total;
       for (const x of s.finds) { x.saved = Math.min(left, x.ok ? x.cost : 0); left -= x.saved; } // 안전장치: 절약액 합은 요청 비용을 넘지 않는다
       s.saved = s.total - left;
-      delete s.iv; delete s.started; delete s.sids;
+      delete s.iv; delete s.lastModel; delete s.started; delete s.sids;
     }
     return { requests: segs.filter((s) => s.kind === 'p' && s.calls), outside: segs.filter((s) => s.kind === 'o' && s.calls),
       silent: segs.filter((s) => s.kind === 'p' && !s.calls).length };
@@ -704,7 +732,8 @@ const AiUsage = (() => {
   const costText = (r) => (r.noPrice ? (r.total ? usd(r.total) + ' + 단가 없음' : '단가 없음') : usd(r.total));
 
   // ---------------------------------------------------------------- 비효율 설명
-  const RULES = { ctx: '긴 대화를 안고 시작', idle: '쉬었다 와서 다시 읽기', rewrite: '파일을 통째로 다시 씀', big: '도구 결과가 너무 큼' };
+  const RULES = { ctx: '긴 대화를 안고 시작', idle: '쉬었다 와서 다시 읽기', rewrite: '파일을 통째로 다시 씀', big: '도구 결과가 너무 큼', back: '쉬는 동안 캐시가 만료됨' };
+  const has = (r, rule) => (rule === 'back' ? !!r.back && r.back.cold : r.finds.some((f) => f.rule === rule));
   function explain(f) {
     const paid = f.gross !== undefined ? '앞 대화를 정리하는 비용(추정) ' + usd(f.debt) : '';
     const net = f.gross !== undefined ? usd(f.gross) + ' − ' + paid + ' = ' + (f.gross > f.debt ? usd(f.gross - f.debt) : '$0 (정리 비용이 더 큼)') : '';
@@ -727,6 +756,30 @@ const AiUsage = (() => {
     return el('div', 'find', null, [
       el('div', 'h', null, [el('span', null, null, [el('i', 'dia'), document.createTextNode(RULES[f.rule])]), el('span', null, f.ok ? '추정 ' + usd(f.saved) + ' 절약' : '단가 없음')]),
       el('div', null, x.why), el('div', 'do', null, [el('b', null, '다음엔 이렇게: '), document.createTextNode(x.act)]), el('div', 'f', f.ok ? '계산: ' + x.calc : '단가를 넣으면 절약액을 계산합니다.')]);
+  }
+
+  /** 쉬었다 온 요청: 그대로 이어가기와 새 세션의 비교와 제안 */
+  const SAY = { new: '새 세션이 나았을 요청', keep: '그대로 이어가는 게 나은 요청', warm: '그대로 이어가는 게 나은 요청', none: '단가가 없어 비교 못 함' };
+  const HOUR = '5분~1시간씩 자주 쉰다면 settings.json에 "promptCacheTtl": "1h"를 넣어 캐시를 1시간 유지할 수 있습니다. 대신 캐시 쓰기가 비싸지니(기본 단가로 입력의 1.25배 → 2배) 자주 쉴 때만 맞습니다.';
+  const COLD = '돌아온 뒤의 /compact는 앞 대화를 캐시 없이 다시 읽으므로 재캐시를 피하지 못합니다. 정리는 쉬기 전에 하세요.';
+  function backBox(b) {
+    const box = el('div', 'find back', null, [el('div', 'h', null, [el('span', null, SAY[b.say]), el('span', null, b.say === 'new' ? '추정 ' + usd(b.cont - b.fresh) + ' 차이' : '')])]);
+    box.dataset.say = b.say;
+    box.append(el('div', null, dur(b.gap) + ' 쉬고 이어갔습니다. 앞 대화 ' + num(b.base) + '토큰 중 ' + num(b.again) + '토큰을 다시 캐시했습니다.'));
+    if (b.say === 'none') return box;
+    box.append(el('div', 'nums', null, [['그대로 이어감(실제)', usd(b.cont)], ['새 세션(추정)', usd(b.fresh)]].map(([k, v]) => el('div', null, null, [el('span', null, k), el('b', null, v)]))));
+    const act = b.say === 'warm' ? '다시 캐시한 양이 적어 쉰 것 때문에 세션을 바꿀 이유는 없습니다.'
+      : b.say === 'new' ? '쉬기 전에 “다음에 이어갈 내용을 메모로 정리해줘”라고 받아 두고, 돌아와서 /clear 뒤 그 메모로 시작할 수 있는지 확인해 보세요. ' + (b.room ? '새 세션이 첫 호출에서 읽는 양이 약 ' + tokK(b.room) + ' 토큰보다 적으면 새 세션이 쌉니다.' : '')
+        : '새 세션과 값이 비슷하거나 더 싸니, 맥락을 잃지 않는 쪽이 낫습니다.';
+    box.append(el('div', 'do', null, [el('b', null, '제안: '), document.createTextNode(act)]));
+    if (b.cold) box.append(el('div', 'f', COLD + (!b.hour && b.gap <= LIMITS.idleMs ? ' ' + HOUR : '')));
+    box.append(el('div', 'f', '계산: 이어감 = 이 요청의 호출 ' + b.calls + '번이 앞 대화를 읽고 다시 캐시한 값. 새 세션 = 쉬기 전 메모(앞 대화 한 번 읽기 + ' + num(LIMITS.summaryTokens) + '토큰 쓰기) + 시작 맥락 ' + num(Math.min(LIMITS.keepTokens, b.base)) + '토큰(가정)을 캐시하고 호출마다 읽기. ' + LIMITS.backGain * 100 + '% 이상 쌀 때만 새 세션을 권합니다. 비교용이라 절약액 합계에는 더하지 않습니다.'));
+    return box;
+  }
+  /** 고른 요청들에서 모델·캐시 종류별로 "앞 대화가 이만큼이면 새 세션" 을 모은다 */
+  function backGuide(list) {
+    const m = new Map(); for (const r of list) if (r.back && r.back.ok && r.back.limit) m.set(modelName(r.back.model) + (r.back.hour ? ', 1시간 캐시' : ', 5분 캐시'), r.back.limit);
+    return el('ul', 'small', null, [...m].map(([k, v]) => el('li', null, k + ': 앞 대화가 약 ' + tokK(v) + ' 토큰 이상이면 새 세션, 그보다 작으면 이어가기')));
   }
 
   // ---------------------------------------------------------------- 단가
@@ -814,7 +867,8 @@ const AiUsage = (() => {
     $('kpiNote').textContent = '공식 단가로 계산한 값이라 실제 청구액과 다를 수 있습니다(할인, 구독, 기록에 안 남는 호출).' + (top.length ? ' 프롬프트 외 사용: ' + top.join(', ') + (Object.keys(names).length > 4 ? ' 외' : '') + '.' : '');
     const box = $('tops'); box.textContent = '';
     const rules = byRule(state.view).slice(0, 3);
-    if (state.rule && !rules.some((x) => x.rule === state.rule)) state.rule = null;
+    const cold = state.view.filter((r) => has(r, 'back')), better = cold.filter((r) => r.back.say === 'new');
+    if (state.rule && !(state.rule === 'back' ? cold.length : rules.some((x) => x.rule === state.rule))) state.rule = null;
     if (!rules.length) box.append(el('span', 'muted', '기준을 넘은 비효율이 없습니다.'));
     for (const x of rules) {
       const b = el('button', 'topb', null, [el('b', null, null, [el('i', 'dia'), document.createTextNode(RULES[x.rule])]), el('span', 'amt', usd(x.saved)), el('span', 'muted small', '요청 ' + num(x.n.size) + '건' + (x.noPrice ? ' · 단가 없음 포함' : ''))]);
@@ -822,6 +876,8 @@ const AiUsage = (() => {
       b.onclick = () => { state.rule = state.rule === x.rule ? null : x.rule; state.sel = null; state.cur = null; drawTop(); draw(); drawList(); drawSide(); };
       box.append(b);
     }
+    const bb = $('backBtn'); bb.hidden = !cold.length; bb.setAttribute('aria-pressed', state.rule === 'back');
+    bb.textContent = '5분 넘게 쉬어 캐시가 만료된 요청 ' + num(cold.length) + '건 중 ' + num(better.length) + '건은 새 세션이 나았을 것으로 보입니다' + (better.length ? ' (추정 차이 ' + usd(better.reduce((s, r) => s + r.back.cont - r.back.fresh, 0)) + ')' : '');
     $('lgNone').hidden = !state.view.some((r) => r.noPrice);
   }
 
@@ -839,7 +895,7 @@ const AiUsage = (() => {
     return 15 * p;
   }
   const inSel = (r) => { const s = state.sel; return !s || (r.t >= s.t0 && r.t <= s.t1 && (lane(r) ? s.lane : (s.vis && (valOf(r) >= s.v0 && (valOf(r) <= s.v1 || (s.top && valOf(r) > s.max)))))); };
-  const bright = (r) => (!state.rule || r.finds.some((f) => f.rule === state.rule)) && inSel(r);
+  const bright = (r) => (!state.rule || has(r, state.rule)) && inSel(r);
   function draw() {
     const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
@@ -929,7 +985,7 @@ const AiUsage = (() => {
     $('clearSel').hidden = !state.sel && !state.rule;
     const body = document.createDocumentFragment();
     for (const r of rows.slice(0, MAX_ROWS)) {
-      const tags = el('td'); for (const k of new Set(r.finds.map((f) => f.rule))) tags.append(el('span', 'tag warn', RULES[k])); if (r.est) tags.append(el('span', 'tag', '추정 연결'));
+      const tags = el('td'); for (const k of new Set(r.finds.map((f) => f.rule))) tags.append(el('span', 'tag warn', RULES[k])); if (has(r, 'back')) tags.append(el('span', 'tag', r.back.say === 'new' ? '새 세션 권장' : r.back.say === 'keep' ? '이어가기 적당' : '비교 못 함')); if (r.est) tags.append(el('span', 'tag', '추정 연결'));
       const tr = el('tr', r === state.cur ? 'on' : '', null, [el('td', null, when(r.t)), el('td', 'p', promptOf(r)), el('td', null, r.proj), el('td', 'num', costText(r)), el('td', 'num', dur(r.dur)), el('td', 'num', num(r.calls)), tags]);
       tr.tabIndex = 0; tr.onclick = () => openReq(r); tr.onkeydown = (e) => { if (e.key === 'Enter') openReq(r); };
       body.append(tr);
@@ -968,6 +1024,7 @@ const AiUsage = (() => {
       if (r.web) s.append(el('div', 'small muted', '웹 검색 ' + r.web + '번 포함'));
       if (r.noPrice) s.append(el('div', 'note small', '단가 없는 토큰 ' + num(r.noPrice) + '개는 비용에 넣지 않았습니다. 단가 표에 넣으면 계산합니다.'));
       s.append(el('h3', null, '비용 나누기'), costSplit(r, r.total), el('div', 'small', whyText(r, r.total)));
+      if (r.back) s.append(el('h3', null, '쉬었다 왔을 때: 이어갈까, 새 세션일까'), backBox(r.back));
       s.append(el('h3', null, '비효율과 다음에 할 일'));
       if (r.finds.length) {
         for (const f of r.finds.slice().sort((a, b) => b.saved - a.saved).slice(0, 12)) s.append(findBox(f));
@@ -983,6 +1040,7 @@ const AiUsage = (() => {
       if (!list.length) { s.append(el('div', 'muted', '고른 구간에 요청이 없습니다.')); return; }
       s.append(nums([['비용 합계', usd(total)], ['걸린 시간 합계', dur(add(list, 'dur'))], ['추정 절약', usd(add(list, 'saved'))]]), el('div', 'small muted', 'AI 호출 ' + num(add(list, 'calls')) + '번 · 토큰 ' + num(add(list, 'tok')) + ' · 1건 평균 ' + usd(total / list.length)));
       if (none) s.append(el('div', 'note small', '단가 없는 토큰 ' + num(none) + '개는 비용에서 빠졌습니다.'));
+      if (state.rule === 'back') s.append(el('h3', null, '돌아왔을 때 기준'), backGuide(list), el('div', 'small muted', '호출 1번 기준입니다. 지금 대화 크기는 /context로 볼 수 있습니다. 전혀 다른 일을 시작한다면 크기와 상관없이 /clear가 쌉니다.'), el('div', 'small muted', COLD), list.some((q) => q.back && !q.back.hour) ? el('div', 'small muted', HOUR) : '');
       s.append(el('h3', null, '비용 나누기'), costSplit(o, total), el('div', 'small', whyText(o, total)), el('h3', null, '공통 원인'));
       const rules = byRule(list);
       if (!rules.length) s.append(el('div', 'muted', '여러 요청에 공통된 비효율이 없습니다.'));
@@ -1122,10 +1180,13 @@ const AiUsage = (() => {
     make('ex-5', '/예시/shop-web', OPUS, day(3, 10), [...some(8), { agent: 1, n: 5 }, { write: 1, n: 6 }, ...some(5)]);
     make('ex-6', '/예시/batch', SON, day(2, 14), [...some(3), { model: 'example-model-x', n: 3 }, ...some(6)]);
     make('ex-7', '/예시/shop-api', OPUS, day(1, 9), [{ jump: 120000, n: 6 }, ...some(4), { ask: '어제 하던 배치 이어서', wait: 150 * 6e4, n: 4 }, ...some(4), { big: 28000, n: 5 }]);
+    make('ex-8', '/예시/shop-web', OPUS, day(4, 15), [{ jump: 130000, n: 5 }, { ask: '회의 끝. 이어서 하자', wait: 25 * 6e4, n: 6 }, ...some(2)]);
+    make('ex-9', '/예시/batch', SON, day(4, 11), [...some(2), { ask: '커피 마시고 왔어', wait: 12 * 6e4, n: 3 }]);
     return files.map((f) => ({ path: f.path, file: new File([f.text], f.path.split('/').pop(), { lastModified: 0 }) }));
   }
 
   // ---------------------------------------------------------------- 단추 연결
+  $('backBtn').onclick = () => { state.rule = state.rule === 'back' ? null : 'back'; state.sel = null; state.cur = null; drawTop(); draw(); drawList(); drawSide(); };
   $('choose').onclick = $('add').onclick = () => $('pick').click();
   $('pick').onchange = () => { const fs = [...$('pick').files]; load({ list: fs.filter((f) => /\.jsonl$/i.test(f.name)).map((f) => ({ path: f.webkitRelativePath || f.name, file: f })), seen: fs.length, bad: 0 }); $('pick').value = ''; };
   $('sample').onclick = () => load({ list: sampleFiles(), seen: 1, bad: 0 }, true);
